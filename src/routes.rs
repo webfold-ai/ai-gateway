@@ -32,6 +32,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         )
         .layer(prometheus_layer)
         .with_state(state)
+        // Merged after with_state: this collapses the router to Router<()>,
+        // which is what artifact_routes::router() already is (it needs no
+        // AppState) — merging any earlier fails to unify the state type.
+        .merge(crate::artifact_routes::router())
 }
 
 /// A service that dynamically forwards requests to the current pipeline router
