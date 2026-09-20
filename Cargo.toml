@@ -58,6 +58,28 @@ utoipa = { version = "5.0.0", features = ["axum_extras", "chrono", "uuid", "open
 utoipa-swagger-ui = { version = "8", features = ["axum"] }
 utoipa-scalar = { version = "0.3.0", features = ["axum"] }
 log = "0.4"
+regex = "1"
+
+# Policy/spend-gate: real Cedar + GoRules ZEN authorization, margin's own
+# ruleset when built via TelosEngine::from_repo(margin_repo_root).
+telos-client = { git = "https://github.com/Ptyktos/telos.git", package = "telos-client" }
+
+# hashtrinity::Table -- the ecosystem's own map type (pipelines::tools' MCP
+# federation port from conduit uses it, same source/rev/features conduit itself pins).
+# "codec" adds SyntaxTerm/parse_surface/render_surface -- the jev consult's JSON handling
+# (switchyard::consult) uses this instead of serde_json, per workspace convention.
+hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", package = "hashtrinity", features = ["derive", "codec"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
+
+# Real dependency, not a port: headroom-core is already a mature Rust `[lib]` crate
+# (github.com/headroomlabs-ai/headroom), not a Python library needing translation.
+# `default-features = false` drops the `ml` feature (ONNX Runtime via `ort`/`fastembed`,
+# `magika` content detection, a runtime HuggingFace model auto-download) -- given this repo's
+# own memory pressure fighting concurrent builds all session, pulling in an ONNX runtime by
+# default isn't worth it. TextCrusher/CodeAwareCompressor (tree-sitter)/DiffCompressor/
+# LogCompressor/SearchCompressor and the whole CompressionPipeline orchestrator are NOT gated
+# on `ml` -- only `kompress` (semantic dedup) and Magika detection are. Flip to
+# `default-features = true` (or add `features = ["ml"]`) later if the semantic path is wanted.
+headroom-core = { git = "https://github.com/headroomlabs-ai/headroom.git", default-features = false }
 
 [lib]
 name = "hub_lib"
