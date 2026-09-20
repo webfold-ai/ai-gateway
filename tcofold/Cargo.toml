@@ -1,0 +1,7 @@
+[package]
+name = "tcofold"
+version = "0.1.0"
+edition = "2021"
+description = "Server TCO/valuation face — closed-form cost, energy, carbon, capability, resale, payoff arithmetic. No ML: SEED-2/FACE-2 by construction. Zero-dep (no collections in src)."
+
+[dependencies]

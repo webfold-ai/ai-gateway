@@ -1,0 +1,315 @@
+# tcofold needs — fleet-shaped watchlist, expanded 2026-08-30 after live fleet inventory.
+# Swept by: cargo run -p webfold --example ebay_au -- --needs <this file> <ledger>
+# Verdict is f(needs, observation): ledger never changes, needs do.
+# Fleet context (tcofold/data/fleet.md): converted desktops w/ 100G/10G NICs + 28-125GB RAM +
+# mini PCs (GMKtec/Aoostar) behind VyOS. So: 10G/25G/100G NICs, mini PCs, high-RAM drops,
+# sleepers with 10G, Mellanox/Intel NICs, NVMe, DDR4/DDR5 ECC, and only specific enterprise.
+
+[mini-pc-sff]
+query=minisforum ms-01
+query=minisforum ms-01 10gbe
+query=minisforum ms-a1
+query=minisforum ms-01 xeon
+query=minisforum MS-01 barebone
+query=gmktec nucbox
+query=aostar mini pc
+query=beelink mini pc 10gbe
+query=intel nuc 13
+query=asus nuc 13
+max_ready_aud=1200
+require=ms-01
+reject=damaged
+reject=for parts
+
+[converted-desktop-10gbe]
+query=dell optiplex i7 10gbe
+query=dell optiplex 7060 10gbe
+query=hp elitedesk 10gbe
+query=lenovo thinkcentre i7 10gbe
+query=dell precision tower 10gbe
+query=hp z workstation 10gbe
+query=optiplex 7090 10gbe
+query=elitedesk 800 g6
+max_ready_aud=500
+require=10gbe
+min_ram_gb=16
+reject=broken
+reject=as-is
+
+[sleeper-atx-highram]
+query=dell poweredge t630 tower
+query=hp z820 128gb
+query=x99 motherboard e5 128gb
+query=xeon e5 v4 128gb e-atx
+query=dual xeon 2011-3 256gb
+query=ryzen threadripper 128gb
+max_ready_aud=900
+min_ram_gb=96
+reject=broken
+reject=for parts
+reject=no ram
+
+[mellanox-nic]
+query=mellanox connectx-3 10gbe
+query=mellanox connectx-4 25gbe
+query=mellanox connectx-5 100gbe
+query=mellanox connectx-6 200gbe
+query=mellanox mcx311a
+query=mellanox mcx512a
+query=mellanox connectx-3 pro 40gbe
+max_ready_aud=250
+require=mellanox
+reject=damaged
+reject=untested
+
+[intel-nic]
+query=intel x710-da2 10gbe
+query=intel x710 10gbe pcie
+query=intel x520-da2 10gbe
+query=intel 82599 10gbe pcie
+query=intel x540-t2 10gbe
+query=intel i226 2.5gbe pcie
+query=intel x550-t2 10gbe
+max_ready_aud=180
+require=intel
+reject=damaged
+
+[switch-10g]
+query=mellanox sx6012 10gbe switch
+query=mellanox sx6036 40gbe switch
+query=cisco 10gbe switch 24 port
+query=arista 10gbe switch
+query=unifi switch 10gbe
+query=ubiquiti aggregation 10g
+query=qsfp 40gb switch
+max_ready_aud=600
+require=10g
+reject=parts
+reject=untested
+
+[enterprise-server]
+query=dell poweredge r740xd server
+query=dell poweredge r750 server
+query=hpe dl380 gen10 server
+query=hpe dl380 gen11 server
+query=lenovo thinkagile server
+query=supermicro 2u epyc server
+query=dell poweredge r650 server
+query=hpe ml350 gen10 server
+max_ready_aud=1500
+require=xeon
+min_ram_gb=64
+reject=for parts
+reject=no cpu
+
+[gigabyte-server]
+query=gigabyte server motherboard
+query=gigabyte compute server
+query=gigabyte amd epyc server
+query=gigabyte mz32-ar0
+query=gigabyte r272 server
+max_ready_aud=1400
+require=gigabyte
+reject=broken
+
+[supermicro]
+query=supermicro x12 server
+query=supermicro h12 epyc
+query=supermicro 2u 12 bay server
+query=supermicro x11 128gb
+query=supermicro a2sdi mini
+max_ready_aud=1400
+require=supermicro
+reject=broken
+
+[ram-ddr4-ecc]
+query=64gb ddr4 ecc rdimm
+query=128gb ddr4 ecc rdimm
+query=16gb ddr4 ecc udimm
+query=samsung 32gb ddr4 ecc
+query=sk hynix 64gb ddr4 ecc
+query=micron 128gb ddr4 ecc
+max_ready_aud=300
+min_ram_gb=64
+reject=missing
+
+[ram-ddr5]
+query=128gb ddr5 ecc rdimm
+query=samsung 64gb ddr5 ecc
+query=micron 32gb ddr5 ecc
+query=96gb ddr5 server ram
+max_ready_aud=500
+min_ram_gb=64
+reject=missing
+
+[cpu-xeon-scalable]
+query=xeon gold 6130
+query=xeon gold 6148
+query=xeon silver 4114
+query=xeon platinum 8160
+query=xeon gold 6230
+query=xeon silver 4214
+query=xeon e5-2690 v4
+query=xeon e5-2680 v4
+max_ready_aud=300
+require=xeon
+reject=engineering sample
+reject=es version
+
+[cpu-epyc]
+query=epyc 7252 server cpu
+query=epyc 7282 cpu
+query=epyc 7302p
+query=epyc 7402p
+query=epyc 7542
+max_ready_aud=700
+require=epyc
+reject=es
+reject=engineering sample
+
+[ssd-enterprise]
+query=enterprise ssd 3.84tb
+query=samsung pm9a3 1.9tb
+query=intel d3-s4510 960gb
+query=micron 9300 3.84tb
+query=enterprise ssd 1.92tb
+query=u2 ssd 3.84tb
+max_ready_aud=700
+require=enterprise
+reject=locked
+
+[nvme-consumer]
+query=2tb nvme gen4
+query=kingston 2tb nvme
+query=samsung 980 pro 2tb
+query=sn850x 2tb
+query=wd black 2tb nvme
+max_ready_aud=250
+min_ram_gb=0
+reject=used heavily
+
+[hdd-balance]
+query=16tb hdd
+query=20tb hdd
+query=18tb hdd
+query=recertified 16tb
+query=seagate 16tb exos
+query=wd 20tb red
+max_ready_aud=320
+reject=damaged sectors
+reject=bad sectors
+
+[gpu-compute]
+query=tesla p4
+query=tesla t4
+query=tesla a16
+query=rtx 4000 ada
+query=pny a2000
+query=quadro p2000
+query=gtx 1080 pcie
+max_ready_aud=800
+require=tesla
+reject=water damaged
+
+[gpu-intel-arc]
+query=intel arc a380
+query=intel arc a750
+query=intel arc pro a40
+query=intel arc a310
+max_ready_aud=300
+require=arc
+reject=broken
+
+[psu-server]
+query=dell 750w platinum power supply
+query=hp redundant power supply
+query=server psu 1100w
+query=platinum 1600w power supply
+max_ready_aud=250
+reject=tested tuesday
+reject=unknown condition
+
+[chassis-barebone]
+query=4u server chassis 12 bay
+query=2u server chassis sff
+query=server chassis 24 bay
+query=das chassis 12 bay
+query=supermicro 4u chassis 36 bay
+max_ready_aud=500
+reject=missing
+
+[nas-build]
+query=synology ds1522
+query=qnap ts-464
+query=truenas mini
+query=asustor drivestor 8 bay
+query=4 bay nas hdd included
+max_ready_aud=700
+require=nas
+reject=no power
+
+[router-firewall]
+query=pfsense router box 10gbe
+query=opnsense router appliance
+query=protectli 4 port
+query=minisforum router 10gbe
+query=intel 4x 2.5g router mini pc
+max_ready_aud=450
+require=router
+reject=no sfp
+
+[ups-rack]
+query=apc smx1500 rack ups
+query=apc smart-ups 1500 rack
+query=apc 2u rack ups 1500va
+query=eaton 5px 1500 rack ups
+max_ready_aud=400
+require=apc
+reject=bad battery
+
+[sfp-transceivers]
+query=sfp+ 10g transceiver
+query=sfp+ 10g dac cable
+query=qsfp+ 40g dac
+query=intel sfp+ 10g sr
+query=cisco sfp+ 10g
+max_ready_aud=60
+require=sfp
+reject=damaged
+
+[au-refurbisher]
+# tested, 3-12mo warranty, medium-high price — the price CEILING
+query=australiancomputertraders.com.au server
+query=2ndstech.com.au server
+query=pclan.com.au server
+query=reboot-it.com.au server
+query=recompute.com.au server
+query=techbuyer.com server
+query=reebelo.com.au poweredge
+max_ready_aud=1500
+require=xeon
+min_ram_gb=64
+reject=for parts
+channel=refurbisher
+
+[au-auction]
+# liquidation floor — low price, no warranty, as-is-common
+query=grays.com server
+query=allbids.com.au server
+query=pickles.com.au server
+query=slatteryauctions.com.au computers
+query=mgs.net.au server
+query=rosss.com.au computer
+max_ready_aud=900
+reject=no cpu
+channel=auction
+
+[au-parts]
+# working pulls + rails/caddies — parts floor
+query=hybridhardware.com.au dell
+query=xsnet.com.au dell
+query=2ndstech.com.au caddies
+query=grays.com caddies lot
+max_ready_aud=300
+reject=untested
+channel=parts-dealer
