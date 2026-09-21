@@ -132,6 +132,10 @@ hashtrinity_derive = { path = "./.vendor/hashtrinity/hashtrinity/hashtrinity_der
 [patch."https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git"]
 modelfold = { path = "./.vendor/modelfold" }
 
+# Resource/context aggregation middleware — artifact server (uploads,
+# versions, review links, comments), MCP client + federation, hcom bus.
+conduit = { git = "https://github.com/Ptyktos/conduit", rev = "090910b09d4d47380d41e0014d257c131ad02c0f" }
+
 [lib]
 name = "hub_lib"
 path = "src/lib.rs"
