@@ -9,7 +9,10 @@ edition = "2024"
 axum = { version = "0.8", features = ["macros"] }
 tokio = { version = "1.45.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
-reqwest = { version = "0.12", features = ["json", "stream"] }
+# "blocking" is for pipelines::switchyard's tim_consult only -- it's called
+# synchronously (no .await) from switchyard_chat_completions, a deliberately
+# fail-open, 300ms-timeout-capped call, not a general-purpose sync client.
+reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
 serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
@@ -62,16 +65,45 @@ regex = "1"
 
 # Policy/spend-gate: real Cedar + GoRules ZEN authorization, margin's own
 # ruleset when built via TelosEngine::from_repo(margin_repo_root).
-telos-client = { git = "https://github.com/Ptyktos/telos.git", package = "telos-client" }
+# Pinned to the independent telos repo at its current main HEAD -- not a floating
+# branch, so `cargo update -p telos-client` is the only thing that can move this.
+telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913733a9f6a6d0064fb4c3ab52746f9d7", package = "telos-client" }
 
 # hashtrinity::Table -- the ecosystem's own map type (pipelines::tools' MCP
 # federation port from conduit uses it, same source/rev/features conduit itself pins).
 # "codec" adds SyntaxTerm/parse_surface/render_surface -- the jev consult's JSON handling
 # (switchyard::consult) uses this instead of serde_json, per workspace convention.
-hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", package = "hashtrinity", features = ["derive", "codec"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
+# Pinned to the independent hashtrinity repo (not the old fold monorepo) on
+# gitlab.tas.twn.network, at the exact commit telos-client's own transitive
+# hashtrinity dependency currently resolves to (confirmed via `cargo generate-lockfile`).
+# NOTE: telos-client's own Cargo.toml (a separate repo) still floats that transitive
+# edge on `branch = "main"` unpinned. Cargo treats a branch edge and a rev edge to the
+# same URL as different sources, so hashtrinity still compiles twice until telos-client
+# pins its own copy -- a `[patch]` here can't fix it (Cargo rejects patching a source
+# with an identical-at-resolve-time rev as "same source, patches must differ"). This
+# pin at least guarantees ai-gateway's own edge can't drift under us.
+hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", rev = "0bcfe0e7bdc616dfe17c083c3a8fa7be242f3951", features = ["derive", "codec"] }
+
+# pipelines::switchyard -- Switchyard/Endpoint/Tier/Role/Strategy/Need/Destination are
+# re-exported directly from here, not reimplemented. The standalone extraction, not the
+# fold monorepo -- ai-gateway has no other modelfold consumer to stay pin-compatible
+# with (unlike syndesi, which still floats on the old fold-monorepo path), and that
+# monorepo path has an unrelated broken Cargo.toml (opsfold) blocking resolution.
+# Pinned to gitlab.tas.twn.network at the exact commit headroom-core's own transitive
+# modelfold dependency resolves to -- github.com/Ptyktos/modelfold was a mirror of the
+# same commit but a different Cargo source (compiled modelfold and its cast-cli-macro
+# sub-crate twice). Same telos-client-style caveat as hashtrinity above: headroom-core's
+# own Cargo.toml still floats its edge on branch=main unpinned, so full de-duplication
+# needs that fixed upstream; this pin guarantees ai-gateway's own edge is locked.
+modelfold = { git = "https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git", rev = "d133c1a1610d6f4d5b111ab8f3f62d0595f2fe9a" }
 
 # Real dependency, not a port: headroom-core is already a mature Rust `[lib]` crate
 # (github.com/headroomlabs-ai/headroom), not a Python library needing translation.
+# Our fork (github.com/Ptyktos/headroom): upstream compiles rusqlite unconditionally
+# as its CCR-backend default, which conflicts with sqlx-sqlite's own native sqlite3
+# link (Cargo's `links` key allows only one such crate per graph). The fork makes
+# that backend an opt-in `sqlite` feature (off here); headroom_compress.rs only ever
+# uses InMemoryCcrStore anyway. See github.com/Ptyktos/headroom's fork commit.
 # `default-features = false` drops the `ml` feature (ONNX Runtime via `ort`/`fastembed`,
 # `magika` content detection, a runtime HuggingFace model auto-download) -- given this repo's
 # own memory pressure fighting concurrent builds all session, pulling in an ONNX runtime by
@@ -79,7 +111,26 @@ hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.gi
 # LogCompressor/SearchCompressor and the whole CompressionPipeline orchestrator are NOT gated
 # on `ml` -- only `kompress` (semantic dedup) and Magika detection are. Flip to
 # `default-features = true` (or add `features = ["ml"]`) later if the semantic path is wanted.
-headroom-core = { git = "https://github.com/headroomlabs-ai/headroom.git", default-features = false }
+headroom-core = { git = "https://github.com/Ptyktos/headroom.git", rev = "356f80b587e08f2a69aa4fc658ea32f8b5ee5242", default-features = false }
+
+# telos-client's and headroom-core's own Cargo.toml files (separate repos) still float
+# their transitive hashtrinity/modelfold deps on unpinned branch=main. Cargo treats a
+# branch edge and a rev edge to the same URL as different sources even at an identical
+# commit, and rejects a [patch] whose replacement is just another reference to that same
+# URL ("patches must point to different sources"). A local path is a genuinely different
+# source kind, so it sidesteps that check and actually collapses both edges into one
+# compiled package. .vendor/{hashtrinity,modelfold} are disposable, gitignored, shallow
+# checkouts pinned at the exact same commits declared above -- regenerate with:
+#   git clone --depth 1 --branch main https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git .vendor/hashtrinity
+#   git clone --depth 1 --branch main https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git .vendor/modelfold
+[patch."https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git"]
+# The vendor checkout's repo root is a workspace virtual manifest; the actual
+# `hashtrinity` package (and hashtrinity_derive) live in the nested `hashtrinity/` dir.
+hashtrinity = { path = "./.vendor/hashtrinity/hashtrinity" }
+hashtrinity_derive = { path = "./.vendor/hashtrinity/hashtrinity/hashtrinity_derive" }
+
+[patch."https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git"]
+modelfold = { path = "./.vendor/modelfold" }
 
 [lib]
 name = "hub_lib"

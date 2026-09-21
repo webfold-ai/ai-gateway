@@ -15,6 +15,10 @@ Cargo.lock
 
 config.yaml
 
+# Pinned-commit vendor checkouts used to [patch] hashtrinity/modelfold into a single
+# compiled package -- disposable, machine-local, re-clonable from the pinned rev.
+.vendor/
+
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore

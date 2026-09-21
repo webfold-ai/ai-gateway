@@ -1,9 +1,18 @@
 use crate::config::models::PipelineType;
 use crate::models::chat::ChatCompletionResponse;
 use crate::models::completion::CompletionRequest;
+use crate::models::content::ChatMessageContent;
 use crate::models::embeddings::EmbeddingsRequest;
 use crate::models::streaming::ChatCompletionChunk;
 use crate::pipelines::otel::OtelTracer;
+use crate::pipelines::switchyard::{
+    tim_consult, tim_gate_of, Destination, Endpoint, TimGate, Need, Role, Strategy, Switchyard, Tier,
+};
+use crate::pipelines::headroom_compress::{build_pipeline, headroom_compress_middleware, HeadroomCompressConfig};
+use crate::pipelines::rtk_filter::{rtk_filter_middleware, FilterLevel, Language, RtkFilterConfig};
+use crate::pipelines::spend_ledger::{spend_ledger_middleware, spend_routes, SpendLedger, SpendLedgerConfig};
+use crate::pipelines::telos_gate::{build_engine, telos_gate_middleware, TelosGateConfig};
+use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
 use crate::types::ProviderType;
 use crate::{
@@ -82,11 +91,198 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                     post(move |state, payload| embeddings(state, payload, models)),
                 ),
             },
+            PluginConfig::SwitchyardRouter {
+                models,
+                strategy,
+                alpha_milli,
+                witnessed,
+            } => match pipeline.r#type {
+                PipelineType::Chat => {
+                    let switchyard =
+                        build_switchyard(&models, model_registry, strategy, alpha_milli, &witnessed);
+                    let switchyard = Arc::new(switchyard);
+                    // Read once at pipeline-build time, not per request — a `None` here (the
+                    // default, unset) makes the tim consult in `switchyard_chat_completions` a
+                    // guaranteed no-op, same as before the consult existed.
+                    let tim_url = std::env::var("TIM_URL").ok().map(Arc::<str>::from);
+                    router.route(
+                        "/chat/completions",
+                        post(move |state, payload| {
+                            switchyard_chat_completions(state, payload, switchyard, tim_url)
+                        }),
+                    )
+                }
+                // Completion/Embeddings: no route registered — 404s loud instead of guessing
+                // which endpoint a tier decision would even mean for those request shapes.
+                PipelineType::Completion | PipelineType::Embeddings => router,
+            },
+            PluginConfig::TelosGate { .. } => router, // applied as router-wide middleware below
+            PluginConfig::HeadroomCompress { .. } => router, // applied as router-wide middleware below
+            PluginConfig::RtkFilter { .. } => router, // applied as router-wide middleware below
+            PluginConfig::SpendLedger { .. } => router, // route + middleware applied below
+            PluginConfig::ToolFederation { servers } => router.merge(tool_routes(servers)),
             _ => router,
         };
     }
 
+    if let Some(PluginConfig::TelosGate {
+        margin_repo_root,
+        purpose,
+        max_cost_usd_per_request,
+        tenant_id,
+    }) = pipeline
+        .plugins
+        .iter()
+        .find(|plugin| matches!(plugin, PluginConfig::TelosGate { .. }))
+        .cloned()
+    {
+        let config = Arc::new(TelosGateConfig {
+            margin_repo_root: margin_repo_root.map(std::path::PathBuf::from),
+            purpose,
+            max_cost_usd_per_request,
+            tenant_id,
+        });
+        match build_engine(&config) {
+            Ok(engine) => {
+                let engine = Arc::new(engine);
+                router = router.layer(axum::middleware::from_fn(
+                    move |request: axum::extract::Request, next: axum::middleware::Next| {
+                        let engine = engine.clone();
+                        let config = config.clone();
+                        telos_gate_middleware(engine, config, request, next)
+                    },
+                ));
+            }
+            Err(reason) => {
+                // Fail closed: a policy gate that can't build its ruleset must not silently
+                // admit every request. Every route on this pipeline denies until fixed.
+                tracing::error!(
+                    "telos gate misconfigured for pipeline {}: {reason} — denying all requests until fixed",
+                    pipeline.name
+                );
+                router = router.layer(axum::middleware::from_fn(
+                    move |_request: axum::extract::Request, _next: axum::middleware::Next| {
+                        let reason = reason.clone();
+                        async move {
+                            (
+                                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                                format!("telos gate misconfigured: {reason}"),
+                            )
+                                .into_response()
+                        }
+                    },
+                ));
+            }
+        }
+    }
+
+    if let Some(PluginConfig::HeadroomCompress { token_budget }) = pipeline
+        .plugins
+        .iter()
+        .find(|plugin| matches!(plugin, PluginConfig::HeadroomCompress { .. }))
+        .cloned()
+    {
+        let pipeline_engine = Arc::new(build_pipeline());
+        let config = Arc::new(HeadroomCompressConfig { token_budget });
+        // Outermost layer (added last): compression runs before the telos gate, so whatever
+        // cost estimate a later revision derives from body size sees the compressed size.
+        router = router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let pipeline_engine = pipeline_engine.clone();
+                let config = config.clone();
+                headroom_compress_middleware(pipeline_engine, config, request, next)
+            },
+        ));
+    }
+
+    if let Some(PluginConfig::RtkFilter { level, language }) = pipeline
+        .plugins
+        .iter()
+        .find(|plugin| matches!(plugin, PluginConfig::RtkFilter { .. }))
+        .cloned()
+    {
+        let level: FilterLevel = level.parse().unwrap_or(FilterLevel::Minimal);
+        let language = language
+            .as_deref()
+            .map(Language::from_extension)
+            .unwrap_or(Language::Unknown);
+        let config = Arc::new(RtkFilterConfig { level, language });
+        // Outermost of all three (added last): comment/boilerplate stripping is the cheapest,
+        // most mechanical pass, so it runs first — headroom's heavier pipeline and telos's
+        // gate then see the already-shrunk content.
+        router = router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let config = config.clone();
+                rtk_filter_middleware(config, request, next)
+            },
+        ));
+    }
+
+    if let Some(PluginConfig::SpendLedger { limit_cents, cost_cents_per_1k_tokens }) = pipeline
+        .plugins
+        .iter()
+        .find(|plugin| matches!(plugin, PluginConfig::SpendLedger { .. }))
+        .cloned()
+    {
+        let ledger = SpendLedger::new(SpendLedgerConfig { limit_cents, cost_cents_per_1k_tokens });
+        router = router.merge(spend_routes(ledger.clone()));
+        router = router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let ledger = ledger.clone();
+                spend_ledger_middleware(ledger, request, next)
+            },
+        ));
+    }
+
     router.with_state(Arc::new(model_registry.clone()))
+}
+
+/// Resolve `model_keys` against the registry into `Switchyard` endpoints. A key with no matching
+/// registered model is silently dropped (not a hard config error) — it behaves like it's marked
+/// down, which is the same "eligible or not" shape the rest of the pipeline already tolerates.
+/// Per-endpoint tier/context/tools/role come from that model's own `params` map, defaulting to
+/// the most conservative reading when a param is absent (`Tier::Small`, unlimited context, no
+/// tool support, any role) rather than guessing a more capable shape than configured.
+fn build_switchyard(
+    model_keys: &[String],
+    model_registry: &ModelRegistry,
+    strategy: Option<String>,
+    alpha_milli: Option<u32>,
+    witnessed: &[String],
+) -> Switchyard {
+    let endpoints: Vec<Endpoint> = model_keys
+        .iter()
+        .filter_map(|key| {
+            let instance = model_registry.get(key)?;
+            let params = &instance.config.params;
+            let tier = match params.get("tier").map(String::as_str) {
+                Some("frontier") => Tier::Frontier,
+                Some("medium") => Tier::Medium,
+                _ => Tier::Small,
+            };
+            let context: u32 = params
+                .get("context")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(u32::MAX);
+            let supports_tools = params.get("supports_tools").is_some_and(|v| v == "true");
+            let role = match params.get("role").map(String::as_str) {
+                Some("research") => Role::Research,
+                Some("development") => Role::Development,
+                _ => Role::Any,
+            };
+            Some(Endpoint::new(key, "", tier, context, supports_tools).for_role(role))
+        })
+        .collect();
+
+    let mut switchyard = Switchyard::new(endpoints).with_strategy(match strategy.as_deref() {
+        Some("cheapest_first") => Strategy::CheapestFirst,
+        Some("most_capable") => Strategy::MostCapable,
+        _ => Strategy::GuardAdmission,
+    });
+    if !witnessed.is_empty() {
+        switchyard = switchyard.calibrated_on(witnessed, alpha_milli.unwrap_or(100));
+    }
+    switchyard
 }
 
 fn trace_and_stream(
@@ -155,6 +351,107 @@ pub async fn chat_completions(
     tracer.log_error("No matching model found".to_string());
     eprintln!("No matching model found for: {}", payload.model);
     Err(StatusCode::NOT_FOUND)
+}
+
+fn content_to_text(content: &ChatMessageContent) -> String {
+    match content {
+        ChatMessageContent::String(text) => text.clone(),
+        ChatMessageContent::Array(parts) => {
+            parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>().join(" ")
+        }
+    }
+}
+
+/// The last `user` message's text — what a tier decision should actually be admitted against,
+/// not the whole transcript (which would drag stale earlier turns into today's routing call).
+fn last_user_message_text(payload: &ChatCompletionRequest) -> String {
+    payload
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "user")
+        .and_then(|message| message.content.as_ref())
+        .map(content_to_text)
+        .unwrap_or_default()
+}
+
+/// `PluginConfig::SwitchyardRouter`'s handler: decides which registered model serves this
+/// request via `Switchyard::route`, then dispatches through the same `ModelInstance` call path
+/// `chat_completions` uses — routing is the only thing this changes, not response handling.
+async fn switchyard_chat_completions(
+    State(model_registry): State<Arc<ModelRegistry>>,
+    Json(payload): Json<ChatCompletionRequest>,
+    switchyard: Arc<Switchyard>,
+    tim_url: Option<Arc<str>>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let mut tracer = OtelTracer::start("chat", &payload);
+
+    let text = last_user_message_text(&payload);
+    // Rough estimate (chars/4 plus a flat reply budget), not a real tokenizer — a capability
+    // *floor* check for context-window eligibility, not a billing or hard-limit figure.
+    let tokens = (text.chars().count() as u32) / 4 + 512;
+    let mut need = Need::new(&text, tokens);
+    if payload.tools.as_ref().is_some_and(|tools| !tools.is_empty()) {
+        need = need.with_tools();
+    }
+
+    // System One consult: with no `TIM_URL` (or an unreachable one) this is a no-op and
+    // `switchyard.route` below runs exactly as it did before this existed. One-directional only
+    // — a verdict may raise `need.min_tier`, never lower it or force a `Destination` outright.
+    // Tim's own calibration corpus is not the switchyard's `Guard`'s, so `Serve` earns no
+    // downgrade; `Flagged`/`Deopt` are a second, independent low-confidence signal, and the
+    // rule this whole tier module states everywhere else applies here too: escalate, never
+    // guess. See `switchyard::consult`.
+    if let Some(url) = tim_url.as_deref() {
+        if let Some(verdict) = tim_consult(url, &text) {
+            match tim_gate_of(&verdict) {
+                TimGate::Serve => tracing::info!(verdict = "certain", "tim consult"),
+                TimGate::Flagged => {
+                    tracing::info!(verdict = "flagged", "tim consult, floor raised to medium");
+                    need = need.at_least(Tier::Medium);
+                }
+                TimGate::Deopt => {
+                    tracing::info!(verdict = "deopt", "tim consult, floor raised to frontier");
+                    need = need.at_least(Tier::Frontier);
+                }
+            }
+        }
+    }
+
+    let model_key = match switchyard.route(&need) {
+        Destination::Model { endpoint, .. } => endpoint.name,
+        Destination::Refused { reason } => {
+            tracer.log_error(reason.clone());
+            eprintln!("switchyard refused: {reason}");
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+    };
+
+    let model = model_registry.get(&model_key).ok_or(StatusCode::NOT_FOUND)?;
+    tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
+
+    let response = model.chat_completions(payload).await.inspect_err(|e| {
+        eprintln!("Chat completion error for model {model_key}: {e:?}");
+    })?;
+
+    let provider_type = model.provider.r#type();
+
+    if let ChatCompletionResponse::NonStream(completion) = response {
+        tracer.log_success(&completion);
+        let mut resp = Json(completion).into_response();
+        inject_provider_header(&mut resp, &provider_type);
+        return Ok(resp);
+    }
+
+    if let ChatCompletionResponse::Stream(stream) = response {
+        let mut resp = Sse::new(trace_and_stream(tracer, stream))
+            .keep_alive(KeepAlive::default())
+            .into_response();
+        inject_provider_header(&mut resp, &provider_type);
+        return Ok(resp);
+    }
+
+    Err(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 pub async fn completions(
@@ -561,6 +858,75 @@ mod tests {
         };
 
         create_pipeline(&pipeline, &model_registry)
+    }
+
+    /// Build a `/chat/completions` router behind `PluginConfig::SwitchyardRouter` with a single
+    /// eligible mock endpoint and no witnessed calibration — `Switchyard::route` then always
+    /// resolves to that one endpoint (see `tier.rs::route_staged`'s `GuardAdmission` no-guard
+    /// branch), so a successful response here is a routing fact, not a coin flip.
+    fn build_mock_switchyard_pipeline(provider_type: ProviderType, model: &str) -> Router {
+        let provider = Arc::new(ConfigurableMockProvider {
+            key: "mock-provider".to_string(),
+            provider_type,
+        }) as Arc<dyn Provider>;
+
+        let provider_registry = ProviderRegistry::from_mock("mock-provider".to_string(), provider);
+
+        let model_configs = vec![ModelConfig {
+            key: "mock-model".to_string(),
+            r#type: model.to_string(),
+            provider: "mock-provider".to_string(),
+            params: HashMap::new(),
+        }];
+
+        let model_registry =
+            ModelRegistry::new(&model_configs, Arc::new(provider_registry)).unwrap();
+
+        let pipeline = Pipeline {
+            name: "test".to_string(),
+            r#type: PipelineType::Chat,
+            plugins: vec![PluginConfig::SwitchyardRouter {
+                models: vec!["mock-model".to_string()],
+                strategy: None,
+                alpha_milli: None,
+                witnessed: vec![],
+            }],
+        };
+
+        create_pipeline(&pipeline, &model_registry)
+    }
+
+    /// The tim consult added to `switchyard_chat_completions` must be a no-op when `TIM_URL`
+    /// isn't set (the case in this test process): the endpoint still resolves and responds
+    /// exactly as `PluginConfig::SwitchyardRouter` did before the consult existed.
+    #[tokio::test]
+    async fn switchyard_chat_completions_unaffected_when_tim_url_unset() {
+        assert!(
+            std::env::var("TIM_URL").is_err(),
+            "test assumes TIM_URL is not set in the test process"
+        );
+        let app = build_mock_switchyard_pipeline(ProviderType::OpenAI, "gpt-4o");
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/chat/completions")
+                    .method("POST")
+                    .header("content-type", "application/json")
+                    .body(Body::from(chat_request_body("gpt-4o")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get("x-genai-provider-name").unwrap(),
+            "openai"
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["id"], "test-id");
     }
 
     fn chat_request_body(model: &str) -> String {

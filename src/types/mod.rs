@@ -138,6 +138,86 @@ pub enum PluginConfig {
     ModelRouter {
         models: Vec<String>,
     },
+    /// Tier-based routing: pick the cheapest eligible model for the request, escalating on
+    /// capability mismatch or (once calibrated) an out-of-distribution guard trip, refusing
+    /// rather than truncating or guessing. `models` names `ModelConfig` keys already registered
+    /// under this gateway's `models:` list — the model's own `params` supply the extra
+    /// per-endpoint metadata this plugin needs (`tier`: `small`|`medium`|`frontier`, `context`:
+    /// max prompt+reply tokens as a string, `supports_tools`: `"true"`|`"false"`, `role`:
+    /// `research`|`development`|`any`, all optional — see `pipelines::switchyard` for defaults).
+    /// Chat pipelines only for now — a `Completion`/`Embeddings` pipeline configured with this
+    /// plugin registers no route (404s loud rather than silently misrouting).
+    SwitchyardRouter {
+        models: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        strategy: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alpha_milli: Option<u32>,
+        /// Witness texts to calibrate the admission guard from. Without any, every request
+        /// escalates to the most capable eligible endpoint — silence is not assent.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        witnessed: Vec<String>,
+    },
+    /// Real Cedar + GoRules ZEN policy/spend gate via `telos-client`, applied to every route in
+    /// the pipeline (not just one plugin's routes). `margin_repo_root` selects margin's own real
+    /// ruleset (`policies/cedar/margin.cedar` + its ZEN spend bands) — omit it to use Telos's
+    /// bundled permit-by-default rulesets instead. `max_cost_usd_per_request` is a real,
+    /// operator-set worst-case ceiling checked against `purpose`'s ZEN spend band; ai-gateway
+    /// doesn't compute a per-token cost yet, so this must be configured, not guessed.
+    TelosGate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        margin_repo_root: Option<String>,
+        purpose: String,
+        max_cost_usd_per_request: String,
+        tenant_id: String,
+    },
+    /// Federate MCP tool servers (local stdio processes) into one catalog, reachable via
+    /// `GET /tools` (list) and `POST /tools/call` (dispatch). Ported from conduit's
+    /// `federation`/`client` modules — see `pipelines::tools` for the mechanics. Upstreams spawn
+    /// lazily on first request, not at pipeline-build time.
+    ToolFederation { servers: Vec<ToolServerConfig> },
+    /// Compress the last message's content via `headroom-core` before the request reaches the
+    /// model — real Cargo dependency, not a port (see `Cargo.toml`). Applied router-wide, same
+    /// as `TelosGate`.
+    HeadroomCompress {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_budget: Option<usize>,
+    },
+    /// Strip comments/boilerplate from the last message's text via `rtk`'s ported filter
+    /// engine (github.com/rtk-ai/rtk) — `level` is `"none"|"minimal"|"aggressive"`, `language`
+    /// is a file-extension-shaped hint (`"rs"`, `"py"`, `"json"`, …) since no filename exists
+    /// on a raw chat request; omit for `Language::Unknown`. See `pipelines::rtk_filter`.
+    RtkFilter {
+        level: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+    },
+    /// Per-pipeline spend observability (TCO modeling) via the ported `loop_::quota` kernel
+    /// (syndesi's proven "spend exactly once" state machine) — records real token usage per
+    /// non-streaming response, exposed at `GET /spend`. `cost_cents_per_1k_tokens` is real,
+    /// operator-configured pricing, not a fabricated estimate — see `pipelines::spend_ledger`.
+    SpendLedger {
+        limit_cents: u64,
+        cost_cents_per_1k_tokens: u64,
+    },
+}
+
+/// One MCP tool server to federate. `BTreeMap`, not `HashMap`, for `environment` — this struct
+/// sits inside `PluginConfig`, which derives `Hash`, and `HashMap` isn't.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ToolServerConfig {
+    pub name: String,
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub environment: std::collections::BTreeMap<String, String>,
+    #[serde(default = "default_tool_server_enabled")]
+    pub enabled: bool,
+}
+
+fn default_tool_server_enabled() -> bool {
+    true
 }
 
 // Renamed from SharedPipelineConfig

@@ -2,7 +2,21 @@ FROM rust:1.88-trixie AS builder
 
 WORKDIR /app
 COPY . .
-RUN cargo build --release --bin hub
+ARG CARGO_BUILD_JOBS=1
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
+ENV CARGO_INCREMENTAL=0
+# hashtrinity/telos-client are private Ptyktos git deps fetched over https; rewrite to ssh
+# and forward the host's running ssh-agent (docker build --ssh default) so cargo can auth.
+RUN git config --global url."ssh://git@github.com/".insteadOf "https://github.com/" \
+    && git config --global url."ssh://git@gitlab.tas.twn.network/".insteadOf "https://gitlab.tas.twn.network/" \
+    && mkdir -p -m 0700 ~/.ssh \
+    && ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null \
+    && ssh-keyscan gitlab.tas.twn.network >> ~/.ssh/known_hosts 2>/dev/null
+# memoryfold (a transitive dep via telos-client) declares `kleis = { path =
+# "/home/ctown/projects/kleis" }` as an absolute host path in its own Cargo.toml --
+# exposed here as the named build context "kleis" (see docker build --build-context)
+# so it resolves at that same absolute path inside the container, matching the host.
+RUN --mount=type=ssh --mount=type=bind,from=kleis,target=/home/ctown/projects/kleis cargo build --release --bin hub
 
 FROM gcr.io/distroless/cc-debian13:debug-nonroot AS runtime
 WORKDIR /app
