@@ -115,10 +115,20 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                     // default, unset) makes the verdict consult in `switchyard_chat_completions` a
                     // guaranteed no-op, same as before the consult existed.
                     let verdict_url = std::env::var("VERDICT_URL").ok().map(Arc::<str>::from);
+                    // Same pattern for the pii-svc consult sentryfold's scan_with_pii_svc makes —
+                    // unset means "local injection detection only," never a hard dependency on a
+                    // running pii-svc instance.
+                    let pii_svc_url = std::env::var("PII_SVC_URL").ok().map(Arc::<str>::from);
                     router.route(
                         "/chat/completions",
                         post(move |state, payload| {
-                            switchyard_chat_completions(state, payload, switchyard, verdict_url)
+                            switchyard_chat_completions(
+                                state,
+                                payload,
+                                switchyard,
+                                verdict_url,
+                                pii_svc_url,
+                            )
                         }),
                     )
                 }
@@ -407,22 +417,24 @@ async fn switchyard_chat_completions(
     Json(payload): Json<ChatCompletionRequest>,
     switchyard: Arc<Switchyard>,
     verdict_url: Option<Arc<str>>,
+    pii_svc_url: Option<Arc<str>>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let mut tracer = OtelTracer::start("chat", &payload);
 
     let text = last_user_message_text(&payload);
 
-    // Heuristic prompt-injection/PII scan — a genuinely separate concern from the verdict
-    // consult below (that raises the model TIER floor; this inspects the request's own content
-    // for known attack phrasings). Pattern-based, not a trained classifier — see sentryfold's own
-    // module doc for its disclosed scope limits. `Block` refuses the request outright, before any
-    // model routing happens; `Flag`/`Allow` fall through unchanged (a flagged PII/pattern hit is
-    // logged, never silently blocking a request that only tripped the lower-severity rules).
-    match sentryfold::scan(&text) {
+    // Prompt-injection detection (local, deterministic rules) + a real pii-svc consult when
+    // PII_SVC_URL is set — a genuinely separate concern from the verdict consult below (that
+    // raises the model TIER floor; this inspects the request's own content for attack patterns
+    // and real PII). See sentryfold's own module doc for its disclosed scope limits. `Block`
+    // refuses the request outright, before any model routing happens; `Flag`/`Allow` fall through
+    // unchanged (a flagged hit is logged, never silently blocking a request that only tripped a
+    // lower-severity rule, and an unreachable pii-svc fails open to the local verdict alone).
+    match sentryfold::scan_with_pii_svc(&text, pii_svc_url.as_deref()) {
         sentryfold::Verdict::Block { category, rule } => {
             tracing::warn!(
                 category = category.as_str(),
-                rule,
+                rule = %rule,
                 "sentryfold blocked request"
             );
             return Err(StatusCode::FORBIDDEN);
@@ -430,7 +442,7 @@ async fn switchyard_chat_completions(
         sentryfold::Verdict::Flag { category, rule } => {
             tracing::info!(
                 category = category.as_str(),
-                rule,
+                rule = %rule,
                 "sentryfold flagged request"
             );
         }

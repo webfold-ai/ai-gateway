@@ -94,12 +94,15 @@ hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.gi
 # de-duplicated by this dependency anyway; removing it is a net simplification, not a
 # functional change.
 guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
-# Heuristic prompt-injection/PII detection over the incoming chat text — a real gap this
-# workspace had none of (Switchyard/verdict-consult pick a model TIER, they never inspect the
-# request's own content for attack patterns). See sentryfold's own module doc for exactly why
-# `verdict::Engine` was NOT used for this (it's a trained-classifier abstraction, wrong fit for
-# deterministic rule matching).
-sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", branch = "main" }
+# Prompt-injection detection (local rules) + PII detection (a real HTTP consult with pii-svc,
+# `pii-consult` feature) over the incoming chat text — a real gap this workspace had none of
+# (Switchyard/verdict-consult pick a model TIER, they never inspect the request's own content for
+# attack patterns or real PII). See sentryfold's own module doc for exactly why `verdict::Engine`
+# was NOT used for the decision layer (it's a trained-classifier abstraction, wrong fit for
+# deterministic rule matching) and why PII detection is an HTTP consult, not a Cargo dependency on
+# pii-svc/pii-core directly (that repo's pii-core hard-depends on a sibling `tregex` crate via a
+# local relative path that only resolves inside one specific checkout layout).
+sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", branch = "main", features = ["pii-consult"] }
 
 # Real dependency, not a port: headroom-core is already a mature Rust `[lib]` crate
 # (github.com/headroomlabs-ai/headroom), not a Python library needing translation.
