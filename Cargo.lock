@@ -3410,6 +3410,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
  "regex",
+ "relayfold",
  "reqwest 0.12.28",
  "reqwest-streams",
  "sentryfold",
@@ -5974,6 +5975,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bca40a312222d8ba74837cb474edef44b37f561da5f773981007a10bbaa992b0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "relayfold"
+version = "0.1.0"
+dependencies = [
+ "hashtrinity 0.1.0",
 ]
 
 [[package]]
