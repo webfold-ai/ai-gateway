@@ -12,13 +12,13 @@
 use crate::models::chat::ChatCompletion;
 use crate::pipelines::quota::{self, Decision, Op, State};
 use axum::{
-    Json, Router,
-    body::{Body, Bytes},
+    body::Body,
     extract::Request,
     http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
+    Json, Router,
 };
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -46,7 +46,12 @@ impl SpendLedger {
     pub fn new(config: SpendLedgerConfig) -> Self {
         let quota = State::new(0, config.limit_cents, 0);
         Self {
-            state: Arc::new(Mutex::new(LedgerState { quota, requests_admitted: 0, requests_denied: 0, requests_voided: 0 })),
+            state: Arc::new(Mutex::new(LedgerState {
+                quota,
+                requests_admitted: 0,
+                requests_denied: 0,
+                requests_voided: 0,
+            })),
             config: Arc::new(config),
         }
     }
@@ -67,7 +72,10 @@ struct SpendSummary {
 }
 
 async fn spend_summary(ledger: SpendLedger) -> impl IntoResponse {
-    let guard = ledger.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = ledger
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     Json(SpendSummary {
         spent_cents: guard.quota.spent,
         limit_cents: guard.quota.limit,
@@ -78,9 +86,13 @@ async fn spend_summary(ledger: SpendLedger) -> impl IntoResponse {
     })
 }
 
-/// `GET /spend` — current ledger state. State-complete (`Router<()>`), same merge pattern as
-/// `pipelines::tools::tool_routes`.
-pub fn spend_routes(ledger: SpendLedger) -> Router {
+/// `GET /spend` — current ledger state. Generic over the parent router's state `S` (this
+/// handler captures `ledger` by closure, not via axum's `State<S>` extractor, so it merges
+/// into any `Router<S>` without a `with_state` coercion axum 0.8 doesn't provide).
+pub fn spend_routes<S>(ledger: SpendLedger) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
     Router::new().route(
         "/spend",
         get(move || {
@@ -95,9 +107,16 @@ pub fn spend_routes(ledger: SpendLedger) -> Router {
 /// streamed response, a non-2xx response, an unparseable body — anything this pass can't turn
 /// into a real cost figure). Never blocks the request either way; this is observability, not
 /// enforcement (see `telos_gate` for the enforcement layer).
-pub async fn spend_ledger_middleware(ledger: SpendLedger, request: Request<Body>, next: Next) -> Response {
+pub async fn spend_ledger_middleware(
+    ledger: SpendLedger,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
     {
-        let mut guard = ledger.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = ledger
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (next_state, _decision) = quota::decide(guard.quota, Op::RecordPending, 0);
         guard.quota = next_state;
     }
@@ -108,7 +127,11 @@ pub async fn spend_ledger_middleware(ledger: SpendLedger, request: Request<Body>
         Ok(bytes) => bytes,
         Err(_) => {
             void_pending(&ledger);
-            return (StatusCode::INTERNAL_SERVER_ERROR, "spend ledger: unreadable response body").into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "spend ledger: unreadable response body",
+            )
+                .into_response();
         }
     };
 
@@ -116,14 +139,20 @@ pub async fn spend_ledger_middleware(ledger: SpendLedger, request: Request<Body>
         if let Ok(completion) = serde_json::from_slice::<ChatCompletion>(&bytes) {
             let cost = ledger.cost_for_tokens(completion.usage.total_tokens);
             let decision = {
-                let mut guard = ledger.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut guard = ledger
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let (next_state, decision) = quota::decide(guard.quota, Op::AdmitSpend, cost);
                 guard.quota = next_state;
                 decision
             };
             match decision {
                 Decision::Admit => {
-                    let mut guard = ledger.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut guard = ledger
+                        .state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                     guard.requests_admitted += 1;
                 }
                 // AdmitSpend's own fail-closed contract leaves `pending` unchanged on deny — the
@@ -132,7 +161,10 @@ pub async fn spend_ledger_middleware(ledger: SpendLedger, request: Request<Body>
                 // forever.
                 Decision::Deny { .. } => {
                     {
-                        let mut guard = ledger.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut guard = ledger
+                            .state
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         guard.requests_denied += 1;
                     }
                     void_pending(&ledger);
@@ -151,7 +183,10 @@ pub async fn spend_ledger_middleware(ledger: SpendLedger, request: Request<Body>
 }
 
 fn void_pending(ledger: &SpendLedger) {
-    let mut guard = ledger.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = ledger
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (next_state, _decision) = quota::decide(guard.quota, Op::VoidSpend, 0);
     guard.quota = next_state;
     guard.requests_voided += 1;

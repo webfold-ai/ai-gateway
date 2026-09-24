@@ -2,14 +2,16 @@
 //! `POST /tools/call` (dispatch). New to ai-gateway — conduit's own module has no HTTP layer of
 //! its own, this is the wiring that makes it reachable as a gateway route.
 
-use super::federation::{build_catalog, call_federated, CatalogEntry, McpConfig, McpLocalConfig, Upstream};
+use super::federation::{
+    build_catalog, call_federated, CatalogEntry, McpConfig, McpLocalConfig, Upstream,
+};
 use crate::types::ToolServerConfig;
 use axum::{
-    Json, Router,
     extract::State,
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
+    Json, Router,
 };
 use hashtrinity::Table;
 use serde::{Deserialize, Serialize};
@@ -94,7 +96,10 @@ fn default_arguments() -> Value {
     serde_json::json!({})
 }
 
-async fn call_tool(State(state): State<ToolsState>, Json(payload): Json<ToolCallRequest>) -> impl IntoResponse {
+async fn call_tool(
+    State(state): State<ToolsState>,
+    Json(payload): Json<ToolCallRequest>,
+) -> impl IntoResponse {
     let lock = ensure_federated(&state).await;
     let mut guard = lock.lock().await;
     let FederationState { upstreams, catalog } = &mut *guard;
@@ -109,8 +114,9 @@ async fn call_tool(State(state): State<ToolsState>, Json(payload): Json<ToolCall
     }
 }
 
-/// `/tools` + `/tools/call`, state-complete (`Router<()>`) so it merges into a pipeline router
-/// carrying a different state type (`Arc<ModelRegistry>`) without conflict.
+/// `/tools` + `/tools/call`, state-complete (`Router<()>`) — mount into a pipeline router
+/// carrying a different state type via `nest_service`, not `.merge` (axum 0.8 has no
+/// `From<Router<()>>` blanket for a differently-stated parent).
 pub fn tool_routes(servers: Vec<ToolServerConfig>) -> Router {
     let state = ToolsState {
         servers: Arc::new(servers),

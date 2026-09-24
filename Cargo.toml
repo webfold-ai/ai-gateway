@@ -84,18 +84,22 @@ telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913
 # pin at least guarantees ai-gateway's own edge can't drift under us.
 hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", rev = "0bcfe0e7bdc616dfe17c083c3a8fa7be242f3951", features = ["derive", "codec"] }
 
-# pipelines::switchyard -- Switchyard/Endpoint/Tier/Role/Strategy/Need/Destination are
-# re-exported directly from here, not reimplemented. The standalone extraction, not the
-# fold monorepo -- ai-gateway has no other modelfold consumer to stay pin-compatible
-# with (unlike syndesi, which still floats on the old fold-monorepo path), and that
-# monorepo path has an unrelated broken Cargo.toml (opsfold) blocking resolution.
-# Pinned to gitlab.tas.twn.network at the exact commit headroom-core's own transitive
-# modelfold dependency resolves to -- github.com/Ptyktos/modelfold was a mirror of the
-# same commit but a different Cargo source (compiled modelfold and its cast-cli-macro
-# sub-crate twice). Same telos-client-style caveat as hashtrinity above: headroom-core's
-# own Cargo.toml still floats its edge on branch=main unpinned, so full de-duplication
-# needs that fixed upstream; this pin guarantees ai-gateway's own edge is locked.
-modelfold = { git = "https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git", rev = "d133c1a1610d6f4d5b111ab8f3f62d0595f2fe9a" }
+# pipelines::switchyard -- Switchyard/Endpoint/Tier/Role/Strategy/Need/Destination, PLUS
+# TimGate/TimVerdict/tim_consult/tim_gate_of, come from here now (2026-09-21), not
+# modelfold::auto::switchyard. This was ai-gateway's only live modelfold consumer, so
+# removing it drops a whole duplicate compile of modelfold from this graph -- `tim` (a
+# separate transitive dependency, `github.com/Ptyktos/tim`, pinned at the identical
+# commit `d133c1a1...` this crate used to pin directly) still pulls modelfold in on its
+# own account, from a different Cargo source than this one was, so that copy was never
+# de-duplicated by this dependency anyway; removing it is a net simplification, not a
+# functional change.
+guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
+# Heuristic prompt-injection/PII detection over the incoming chat text — a real gap this
+# workspace had none of (Switchyard/verdict-consult pick a model TIER, they never inspect the
+# request's own content for attack patterns). See sentryfold's own module doc for exactly why
+# `verdict::Engine` was NOT used for this (it's a trained-classifier abstraction, wrong fit for
+# deterministic rule matching).
+sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", branch = "main" }
 
 # Real dependency, not a port: headroom-core is already a mature Rust `[lib]` crate
 # (github.com/headroomlabs-ai/headroom), not a Python library needing translation.
@@ -113,28 +117,29 @@ modelfold = { git = "https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git", 
 # `default-features = true` (or add `features = ["ml"]`) later if the semantic path is wanted.
 headroom-core = { git = "https://github.com/Ptyktos/headroom.git", rev = "356f80b587e08f2a69aa4fc658ea32f8b5ee5242", default-features = false }
 
+# Resource/context aggregation middleware — artifact server (uploads,
+# versions, review links, comments), MCP client + federation, hcom bus.
+conduit = { git = "https://github.com/Ptyktos/conduit", rev = "090910b09d4d47380d41e0014d257c131ad02c0f" }
+
 # telos-client's and headroom-core's own Cargo.toml files (separate repos) still float
-# their transitive hashtrinity/modelfold deps on unpinned branch=main. Cargo treats a
-# branch edge and a rev edge to the same URL as different sources even at an identical
-# commit, and rejects a [patch] whose replacement is just another reference to that same
-# URL ("patches must point to different sources"). A local path is a genuinely different
-# source kind, so it sidesteps that check and actually collapses both edges into one
-# compiled package. .vendor/{hashtrinity,modelfold} are disposable, gitignored, shallow
-# checkouts pinned at the exact same commits declared above -- regenerate with:
+# their transitive hashtrinity dep on unpinned branch=main. Cargo treats a branch edge and
+# a rev edge to the same URL as different sources even at an identical commit, and rejects
+# a [patch] whose replacement is just another reference to that same URL ("patches must
+# point to different sources"). A local path is a genuinely different source kind, so it
+# sidesteps that check and actually collapses both edges into one compiled package.
+# .vendor/hashtrinity is a disposable, gitignored, shallow checkout pinned at the exact
+# same commit declared above -- regenerate with:
 #   git clone --depth 1 --branch main https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git .vendor/hashtrinity
-#   git clone --depth 1 --branch main https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git .vendor/modelfold
+#
+# `.vendor/modelfold`'s patch was removed 2026-09-21 along with this crate's direct
+# modelfold dependency (see the `guardfold` entry above) -- ai-gateway's own modelfold
+# edge is gone, and `tim`'s own transitive modelfold edge was never covered by this patch
+# anyway (different Cargo source).
 [patch."https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git"]
 # The vendor checkout's repo root is a workspace virtual manifest; the actual
 # `hashtrinity` package (and hashtrinity_derive) live in the nested `hashtrinity/` dir.
 hashtrinity = { path = "./.vendor/hashtrinity/hashtrinity" }
 hashtrinity_derive = { path = "./.vendor/hashtrinity/hashtrinity/hashtrinity_derive" }
-
-[patch."https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git"]
-modelfold = { path = "./.vendor/modelfold" }
-
-# Resource/context aggregation middleware — artifact server (uploads,
-# versions, review links, comments), MCP client + federation, hcom bus.
-conduit = { git = "https://github.com/Ptyktos/conduit", rev = "090910b09d4d47380d41e0014d257c131ad02c0f" }
 
 [lib]
 name = "hub_lib"
@@ -143,7 +148,7 @@ path = "src/lib.rs"
 [dev-dependencies]
 surf = "2.3.2"
 surf-vcr = "0.2.0"
-wiremock = "0.5"
+wiremock = "0.6"
 tempfile = "3.8"
 # Integration test dependencies
 testcontainers = "0.20.0"

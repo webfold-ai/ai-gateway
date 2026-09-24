@@ -21,7 +21,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::sync::Arc;
-use telos_client::{TelosActionProposal, TelosAgentContext, TelosCapability, TelosDec, TelosEngine};
+use telos_client::{
+    TelosActionProposal, TelosAgentContext, TelosCapability, TelosDec, TelosEngine,
+};
 
 #[derive(Debug, Clone)]
 pub struct TelosGateConfig {
@@ -43,8 +45,12 @@ pub fn build_engine(config: &TelosGateConfig) -> Result<TelosEngine, String> {
 }
 
 fn proposal_for(config: &TelosGateConfig) -> Result<TelosActionProposal, String> {
-    let ceiling = TelosDec::from_strict(&config.max_cost_usd_per_request)
-        .map_err(|e| format!("invalid max_cost_usd_per_request `{}`: {e:?}", config.max_cost_usd_per_request))?;
+    let ceiling = TelosDec::from_strict(&config.max_cost_usd_per_request).map_err(|e| {
+        format!(
+            "invalid max_cost_usd_per_request `{}`: {e:?}",
+            config.max_cost_usd_per_request
+        )
+    })?;
     Ok(TelosActionProposal {
         capability: TelosCapability {
             name: "ai_gateway.completion".to_string(),
@@ -84,7 +90,28 @@ pub async fn telos_gate_middleware(
     };
     let agent = TelosAgentContext::no_budget(config.tenant_id.clone());
 
-    let decision = engine.gate(&agent, &proposal).await;
+    // `TelosEngine::gate` evaluates a GoRules ZEN decision graph. Its expression
+    // evaluator (`zen_expression`/`zen_types`) is `Rc`/`RefCell`/`OnceCell`-based —
+    // single-threaded by design, not `Send` — so the future this produces can't be
+    // `.await`ed inline inside an axum `from_fn` middleware, which tokio's
+    // multi-threaded runtime requires to be `Send`. Drive it to completion on its
+    // own blocking OS thread instead: nothing `!Send` needs to cross back out, only
+    // the plain, Send-safe `Decision` result does.
+    let decision = match tokio::task::spawn_blocking(move || {
+        futures::executor::block_on(engine.gate(&agent, &proposal))
+    })
+    .await
+    {
+        Ok(decision) => decision,
+        Err(join_err) => {
+            tracing::error!("telos gate evaluation panicked: {join_err}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "telos gate evaluation failed".to_string(),
+            )
+                .into_response();
+        }
+    };
     if !decision.allowed {
         tracing::warn!(
             layer = ?decision.layer,

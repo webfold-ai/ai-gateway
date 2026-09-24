@@ -4,13 +4,18 @@ use crate::models::completion::CompletionRequest;
 use crate::models::content::ChatMessageContent;
 use crate::models::embeddings::EmbeddingsRequest;
 use crate::models::streaming::ChatCompletionChunk;
-use crate::pipelines::otel::OtelTracer;
-use crate::pipelines::switchyard::{
-    tim_consult, tim_gate_of, Destination, Endpoint, TimGate, Need, Role, Strategy, Switchyard, Tier,
+use crate::pipelines::headroom_compress::{
+    build_pipeline, headroom_compress_middleware, HeadroomCompressConfig,
 };
-use crate::pipelines::headroom_compress::{build_pipeline, headroom_compress_middleware, HeadroomCompressConfig};
+use crate::pipelines::otel::OtelTracer;
 use crate::pipelines::rtk_filter::{rtk_filter_middleware, FilterLevel, Language, RtkFilterConfig};
-use crate::pipelines::spend_ledger::{spend_ledger_middleware, spend_routes, SpendLedger, SpendLedgerConfig};
+use crate::pipelines::spend_ledger::{
+    spend_ledger_middleware, spend_routes, SpendLedger, SpendLedgerConfig,
+};
+use crate::pipelines::switchyard::{
+    verdict_consult, verdict_gate_of, Destination, Endpoint, Need, Role, Strategy, Switchyard,
+    Tier, VerdictGate,
+};
 use crate::pipelines::telos_gate::{build_engine, telos_gate_middleware, TelosGateConfig};
 use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
@@ -25,10 +30,10 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::response::sse::{Event, KeepAlive};
 use axum::response::{IntoResponse, Sse};
 use axum::{
-    Json, Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
+    Json, Router,
 };
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
@@ -98,17 +103,22 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                 witnessed,
             } => match pipeline.r#type {
                 PipelineType::Chat => {
-                    let switchyard =
-                        build_switchyard(&models, model_registry, strategy, alpha_milli, &witnessed);
+                    let switchyard = build_switchyard(
+                        &models,
+                        model_registry,
+                        strategy,
+                        alpha_milli,
+                        &witnessed,
+                    );
                     let switchyard = Arc::new(switchyard);
                     // Read once at pipeline-build time, not per request — a `None` here (the
-                    // default, unset) makes the tim consult in `switchyard_chat_completions` a
+                    // default, unset) makes the verdict consult in `switchyard_chat_completions` a
                     // guaranteed no-op, same as before the consult existed.
-                    let tim_url = std::env::var("TIM_URL").ok().map(Arc::<str>::from);
+                    let verdict_url = std::env::var("VERDICT_URL").ok().map(Arc::<str>::from);
                     router.route(
                         "/chat/completions",
                         post(move |state, payload| {
-                            switchyard_chat_completions(state, payload, switchyard, tim_url)
+                            switchyard_chat_completions(state, payload, switchyard, verdict_url)
                         }),
                     )
                 }
@@ -120,7 +130,13 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
             PluginConfig::HeadroomCompress { .. } => router, // applied as router-wide middleware below
             PluginConfig::RtkFilter { .. } => router, // applied as router-wide middleware below
             PluginConfig::SpendLedger { .. } => router, // route + middleware applied below
-            PluginConfig::ToolFederation { servers } => router.merge(tool_routes(servers)),
+            // `tool_routes` is state-complete (`Router<()>`, its own `ToolsState` already
+            // baked in via `.with_state`) — axum 0.8 dropped the `From<Router<()>>` blanket
+            // that `.merge` needs for a differently-stated parent, so mount it as a `Service`
+            // via `nest_service` instead (unprefixed, so `/tools`/`/tools/call` are unchanged).
+            PluginConfig::ToolFederation { servers } => {
+                router.nest_service("/", tool_routes(servers))
+            }
             _ => router,
         };
     }
@@ -218,13 +234,19 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
         ));
     }
 
-    if let Some(PluginConfig::SpendLedger { limit_cents, cost_cents_per_1k_tokens }) = pipeline
+    if let Some(PluginConfig::SpendLedger {
+        limit_cents,
+        cost_cents_per_1k_tokens,
+    }) = pipeline
         .plugins
         .iter()
         .find(|plugin| matches!(plugin, PluginConfig::SpendLedger { .. }))
         .cloned()
     {
-        let ledger = SpendLedger::new(SpendLedgerConfig { limit_cents, cost_cents_per_1k_tokens });
+        let ledger = SpendLedger::new(SpendLedgerConfig {
+            limit_cents,
+            cost_cents_per_1k_tokens,
+        });
         router = router.merge(spend_routes(ledger.clone()));
         router = router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
@@ -356,9 +378,11 @@ pub async fn chat_completions(
 fn content_to_text(content: &ChatMessageContent) -> String {
     match content {
         ChatMessageContent::String(text) => text.clone(),
-        ChatMessageContent::Array(parts) => {
-            parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>().join(" ")
-        }
+        ChatMessageContent::Array(parts) => parts
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
@@ -382,36 +406,72 @@ async fn switchyard_chat_completions(
     State(model_registry): State<Arc<ModelRegistry>>,
     Json(payload): Json<ChatCompletionRequest>,
     switchyard: Arc<Switchyard>,
-    tim_url: Option<Arc<str>>,
+    verdict_url: Option<Arc<str>>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let mut tracer = OtelTracer::start("chat", &payload);
 
     let text = last_user_message_text(&payload);
+
+    // Heuristic prompt-injection/PII scan — a genuinely separate concern from the verdict
+    // consult below (that raises the model TIER floor; this inspects the request's own content
+    // for known attack phrasings). Pattern-based, not a trained classifier — see sentryfold's own
+    // module doc for its disclosed scope limits. `Block` refuses the request outright, before any
+    // model routing happens; `Flag`/`Allow` fall through unchanged (a flagged PII/pattern hit is
+    // logged, never silently blocking a request that only tripped the lower-severity rules).
+    match sentryfold::scan(&text) {
+        sentryfold::Verdict::Block { category, rule } => {
+            tracing::warn!(
+                category = category.as_str(),
+                rule,
+                "sentryfold blocked request"
+            );
+            return Err(StatusCode::FORBIDDEN);
+        }
+        sentryfold::Verdict::Flag { category, rule } => {
+            tracing::info!(
+                category = category.as_str(),
+                rule,
+                "sentryfold flagged request"
+            );
+        }
+        sentryfold::Verdict::Allow => {}
+    }
+
     // Rough estimate (chars/4 plus a flat reply budget), not a real tokenizer — a capability
     // *floor* check for context-window eligibility, not a billing or hard-limit figure.
     let tokens = (text.chars().count() as u32) / 4 + 512;
     let mut need = Need::new(&text, tokens);
-    if payload.tools.as_ref().is_some_and(|tools| !tools.is_empty()) {
+    if payload
+        .tools
+        .as_ref()
+        .is_some_and(|tools| !tools.is_empty())
+    {
         need = need.with_tools();
     }
 
-    // System One consult: with no `TIM_URL` (or an unreachable one) this is a no-op and
+    // System One consult: with no `VERDICT_URL` (or an unreachable one) this is a no-op and
     // `switchyard.route` below runs exactly as it did before this existed. One-directional only
     // — a verdict may raise `need.min_tier`, never lower it or force a `Destination` outright.
-    // Tim's own calibration corpus is not the switchyard's `Guard`'s, so `Serve` earns no
+    // Verdict's own calibration corpus is not the switchyard's `Guard`'s, so `Serve` earns no
     // downgrade; `Flagged`/`Deopt` are a second, independent low-confidence signal, and the
     // rule this whole tier module states everywhere else applies here too: escalate, never
     // guess. See `switchyard::consult`.
-    if let Some(url) = tim_url.as_deref() {
-        if let Some(verdict) = tim_consult(url, &text) {
-            match tim_gate_of(&verdict) {
-                TimGate::Serve => tracing::info!(verdict = "certain", "tim consult"),
-                TimGate::Flagged => {
-                    tracing::info!(verdict = "flagged", "tim consult, floor raised to medium");
+    if let Some(url) = verdict_url.as_deref() {
+        if let Some(verdict) = verdict_consult(url, &text) {
+            match verdict_gate_of(&verdict) {
+                VerdictGate::Serve => tracing::info!(verdict = "certain", "verdict consult"),
+                VerdictGate::Flagged => {
+                    tracing::info!(
+                        verdict = "flagged",
+                        "verdict consult, floor raised to medium"
+                    );
                     need = need.at_least(Tier::Medium);
                 }
-                TimGate::Deopt => {
-                    tracing::info!(verdict = "deopt", "tim consult, floor raised to frontier");
+                VerdictGate::Deopt => {
+                    tracing::info!(
+                        verdict = "deopt",
+                        "verdict consult, floor raised to frontier"
+                    );
                     need = need.at_least(Tier::Frontier);
                 }
             }
@@ -427,7 +487,9 @@ async fn switchyard_chat_completions(
         }
     };
 
-    let model = model_registry.get(&model_key).ok_or(StatusCode::NOT_FOUND)?;
+    let model = model_registry
+        .get(&model_key)
+        .ok_or(StatusCode::NOT_FOUND)?;
     tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
 
     let response = model.chat_completions(payload).await.inspect_err(|e| {
@@ -526,7 +588,7 @@ mod tests {
     };
     use async_trait::async_trait;
     use axum::{
-        body::{Body, to_bytes},
+        body::{to_bytes, Body},
         http::{Request, StatusCode},
     };
     use serde_json;
@@ -896,14 +958,14 @@ mod tests {
         create_pipeline(&pipeline, &model_registry)
     }
 
-    /// The tim consult added to `switchyard_chat_completions` must be a no-op when `TIM_URL`
+    /// The verdict consult added to `switchyard_chat_completions` must be a no-op when `VERDICT_URL`
     /// isn't set (the case in this test process): the endpoint still resolves and responds
     /// exactly as `PluginConfig::SwitchyardRouter` did before the consult existed.
     #[tokio::test]
-    async fn switchyard_chat_completions_unaffected_when_tim_url_unset() {
+    async fn switchyard_chat_completions_unaffected_when_verdict_url_unset() {
         assert!(
-            std::env::var("TIM_URL").is_err(),
-            "test assumes TIM_URL is not set in the test process"
+            std::env::var("VERDICT_URL").is_err(),
+            "test assumes VERDICT_URL is not set in the test process"
         );
         let app = build_mock_switchyard_pipeline(ProviderType::OpenAI, "gpt-4o");
 
