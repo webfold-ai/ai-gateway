@@ -1,4 +1,5 @@
 use super::models::{GeminiChatRequest, GeminiChatResponse, VertexAIStreamChunk};
+use super::transport_compat::{VertexAIHttp, VertexAuth};
 use crate::config::models::{ModelConfig, Provider as ProviderConfig};
 use crate::models::chat::{ChatCompletionRequest, ChatCompletionResponse};
 use crate::models::completion::{CompletionRequest, CompletionResponse};
@@ -23,7 +24,12 @@ const STREAM_BUFFER_SIZE: usize = 8192;
 
 pub struct VertexAIProvider {
     config: ProviderConfig,
-    http_client: Client,
+    /// Feature-gated transport backend (see `super::transport_compat`).
+    /// Non-streaming chat + embeddings route through this. Streaming chat
+    /// uses `stream_client` because `reqwest_streams::JsonArrayStream`
+    /// is reqwest-specific; that migration is the follow-up slice.
+    http_client: VertexAIHttp,
+    stream_client: Client,
     project_id: String,
     location: String,
 }
@@ -32,6 +38,31 @@ impl VertexAIProvider {
     // API key → Gemini Developer API, Service account → Vertex AI
     fn uses_api_key(&self) -> bool {
         !self.config.api_key.is_empty()
+    }
+
+    /// Build a one-shot `VertexAIHttp` whose auth is set per request. The
+    /// underlying client is reused (clone of `http_client.client()`) — only the
+    /// auth strategy swaps. Used by the three endpoint branches so they
+    /// don't have to instantiate a fresh `Client` each request.
+    #[allow(dead_code)]
+    fn with_auth(&self, auth: VertexAuth) -> VertexAIHttp {
+        VertexAIHttp::new_with_client(self.http_client.client(), auth)
+    }
+
+    /// One-shot POST that picks the per-call auth strategy internally. Chat
+    /// completions and embeddings both route through this so the auth
+    /// plumbing lives in one place.
+    async fn do_post<T: serde::Serialize>(
+        &self,
+        auth: VertexAuth,
+        url: &str,
+        body: &T,
+    ) -> Result<super::transport_compat::VertexAIReply, String> {
+        let http = super::transport_compat::VertexAIHttp::new_with_client(
+            self.http_client.client(),
+            auth,
+        );
+        http.post(url, body).await
     }
 
     async fn get_oauth_token(&self) -> Result<String, StatusCode> {
@@ -122,7 +153,8 @@ impl Provider for VertexAIProvider {
 
         Self {
             config: config.clone(),
-            http_client: Client::new(),
+            http_client: VertexAIHttp::new(VertexAuth::TestToken),
+            stream_client: Client::new(),
             project_id,
             location,
         }
@@ -196,12 +228,7 @@ impl Provider for VertexAIProvider {
             let test_endpoint = std::env::var("VERTEXAI_TEST_ENDPOINT")
                 .unwrap_or_else(|_| "http://localhost:8080".to_string());
             debug!("Using test endpoint: {}", test_endpoint);
-            self.http_client
-                .post(&test_endpoint)
-                .bearer_auth("test-token-for-vertex-ai")
-                .json(&request_body)
-                .send()
-                .await
+            self.do_post(VertexAuth::TestToken, &test_endpoint, &request_body).await
         } else if self.uses_api_key() {
             // API key mode → Gemini Developer API
             let endpoint = format!(
@@ -209,12 +236,7 @@ impl Provider for VertexAIProvider {
                 payload.model, endpoint_suffix
             );
             tracing::debug!("🌐 Using Gemini Developer API: {}", endpoint);
-            self.http_client
-                .post(&endpoint)
-                .header("x-goog-api-key", &self.config.api_key)
-                .json(&request_body)
-                .send()
-                .await
+            self.do_post(VertexAuth::ApiKey(self.config.api_key.clone()), &endpoint, &request_body).await
         } else {
             // Service account mode → Vertex AI
             let auth_token = self.get_oauth_token().await?;
@@ -226,27 +248,86 @@ impl Provider for VertexAIProvider {
             let endpoint =
                 format!("https://{service_endpoint}/v1/{full_model_path}:{endpoint_suffix}");
             tracing::debug!("🌐 Using Vertex AI: {}", endpoint);
-            self.http_client
-                .post(&endpoint)
-                .bearer_auth(auth_token)
-                .json(&request_body)
-                .send()
-                .await
+            self.do_post(
+                VertexAuth::OAuth(std::sync::Arc::new(move || Ok(auth_token.clone()))),
+                &endpoint,
+                &request_body,
+            ).await
         };
 
-        let response = match response_result {
-            Ok(resp) => resp,
+        let reply = match response_result {
+            Ok(reply) => reply,
             Err(e) => {
                 error!("VertexAI API request failed before getting response: {}", e);
                 return Err(StatusCode::INTERNAL_SERVER_ERROR);
             }
         };
 
-        let status = response.status();
+        let status = reply.status;
         debug!("Response status: {}", status);
 
-        if status.is_success() {
+        if (200..300).contains(&status) {
             if payload.stream.unwrap_or(false) {
+                // Streaming path stays on reqwest because
+                // `reqwest_streams::JsonArrayStream` is reqwest-specific.
+                // SSE → transport is Phase 4.2 slice 4/2.
+                //
+                // Re-issue the streaming POST through the dedicated
+                // `stream_client` for the three auth modes.
+                let stream_req = if is_test_mode {
+                    let test_endpoint = std::env::var("VERTEXAI_TEST_ENDPOINT")
+                        .unwrap_or_else(|_| "http://localhost:8080".to_string());
+                    debug!("Streaming via test endpoint: {}", test_endpoint);
+                    self.stream_client
+                        .post(&test_endpoint)
+                        .bearer_auth("test-token-for-vertex-ai")
+                        .json(&request_body)
+                        .send()
+                        .await
+                } else if self.uses_api_key() {
+                    let endpoint = format!(
+                        "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent",
+                        payload.model
+                    );
+                    tracing::debug!("Streaming via Gemini Developer API: {}", endpoint);
+                    self.stream_client
+                        .post(&endpoint)
+                        .header("x-goog-api-key", &self.config.api_key)
+                        .json(&request_body)
+                        .send()
+                        .await
+                } else {
+                    let auth_token = self.get_oauth_token().await?;
+                    let service_endpoint = format!("{}-aiplatform.googleapis.com", self.location);
+                    let full_model_path = format!(
+                        "projects/{}/locations/{}/publishers/google/models/{}",
+                        self.project_id, self.location, payload.model
+                    );
+                    let endpoint = format!(
+                        "https://{service_endpoint}/v1/{full_model_path}:streamGenerateContent"
+                    );
+                    tracing::debug!("Streaming via Vertex AI: {}", endpoint);
+                    self.stream_client
+                        .post(&endpoint)
+                        .bearer_auth(auth_token)
+                        .json(&request_body)
+                        .send()
+                        .await
+                };
+                let response = match stream_req {
+                    Ok(r) => r,
+                    Err(e) => {
+                        error!("VertexAI stream request failed: {}", e);
+                        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                    }
+                };
+                if !response.status().is_success() {
+                    let s = response.status().as_u16();
+                    let body = response.text().await.unwrap_or_default();
+                    error!("VertexAI stream non-success: {} body={}", s, body);
+                    return Err(StatusCode::from_u16(s)
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+                }
                 let model = payload.model.clone();
                 let stream = response
                     .json_array_stream::<VertexAIStreamChunk>(STREAM_BUFFER_SIZE)
@@ -265,11 +346,10 @@ impl Provider for VertexAIProvider {
                                 )
                             })
                     });
-
                 Ok(ChatCompletionResponse::Stream(Box::pin(stream)))
             } else {
-                let response_text = response.text().await.map_err(|e| {
-                    error!("Failed to get response text: {}", e);
+                let response_text = std::str::from_utf8(&reply.body).map_err(|e| {
+                    error!("Non-UTF8 VertexAI response: {}", e);
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?;
                 debug!("Raw VertexAI Response Body: {}", response_text);
@@ -278,18 +358,16 @@ impl Provider for VertexAIProvider {
                 // since we saved multiple interactions in a single array
                 if is_test_mode && response_text.trim().starts_with('[') {
                     debug!("Test mode detected array response, extracting first item");
-                    let array: Vec<serde_json::Value> = serde_json::from_str(&response_text)
+                    let array: Vec<serde_json::Value> = serde_json::from_str(response_text)
                         .map_err(|e| {
                             error!("Failed to parse test response as array: {}", e);
                             StatusCode::INTERNAL_SERVER_ERROR
                         })?;
 
                     if let Some(first_item) = array.first() {
-                        // Convert the first item back to JSON string
                         let item_str = serde_json::to_string(first_item).unwrap_or_default();
                         debug!("Using first item from array: {}", item_str);
 
-                        // Parse as GeminiChatResponse
                         let gemini_response: GeminiChatResponse = serde_json::from_str(&item_str)
                             .map_err(|e| {
                             error!("Failed to parse test item as GeminiChatResponse: {}", e);
@@ -306,7 +384,7 @@ impl Provider for VertexAIProvider {
                 }
 
                 // Regular parsing for normal API responses
-                let gemini_response: GeminiChatResponse = serde_json::from_str(&response_text)
+                let gemini_response: GeminiChatResponse = serde_json::from_str(response_text)
                     .map_err(|e| {
                         error!(
                             "Failed to parse response as GeminiChatResponse. Error: {}, Raw Response: {}",
@@ -322,12 +400,12 @@ impl Provider for VertexAIProvider {
                 ))
             }
         } else {
-            let error_text = response.text().await.unwrap_or_default();
+            let error_text = String::from_utf8_lossy(&reply.body);
             error!(
                 "VertexAI API request failed with status {}. Error body: {}",
                 status, error_text
             );
-            Err(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
     }
 
@@ -396,16 +474,11 @@ impl Provider for VertexAIProvider {
             }
         });
 
-        let response = if is_test_mode {
+        let reply = if is_test_mode {
             let test_endpoint = std::env::var("VERTEXAI_TEST_ENDPOINT")
                 .unwrap_or_else(|_| "http://localhost:8080".to_string());
             debug!("Using test endpoint for embeddings: {}", test_endpoint);
-            self.http_client
-                .post(&test_endpoint)
-                .bearer_auth("test-token-for-vertex-ai")
-                .json(&vertex_request_body)
-                .send()
-                .await
+            self.do_post(VertexAuth::TestToken, &test_endpoint, &vertex_request_body).await
         } else if self.uses_api_key() {
             // API key mode → Gemini Developer API
             let endpoint = format!(
@@ -413,12 +486,7 @@ impl Provider for VertexAIProvider {
                 payload.model
             );
             debug!("Using Gemini Developer API for embeddings: {}", endpoint);
-            self.http_client
-                .post(&endpoint)
-                .header("x-goog-api-key", &self.config.api_key)
-                .json(&gemini_request_body)
-                .send()
-                .await
+            self.do_post(VertexAuth::ApiKey(self.config.api_key.clone()), &endpoint, &gemini_request_body).await
         } else {
             // Service account mode → Vertex AI
             let auth_token = self.get_oauth_token().await?;
@@ -427,24 +495,23 @@ impl Provider for VertexAIProvider {
                 self.location, self.project_id, self.location, payload.model
             );
             debug!("Using Vertex AI for embeddings: {}", endpoint);
-            self.http_client
-                .post(&endpoint)
-                .bearer_auth(auth_token)
-                .json(&vertex_request_body)
-                .send()
-                .await
+            self.do_post(
+                VertexAuth::OAuth(std::sync::Arc::new(move || Ok(auth_token.clone()))),
+                &endpoint,
+                &vertex_request_body,
+            ).await
         }
         .map_err(|e| {
             error!("VertexAI API request error: {}", e);
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
-        let status = response.status();
+        let status = reply.status;
         debug!("Embeddings response status: {}", status);
 
-        if status.is_success() {
-            let response_text = response.text().await.map_err(|e| {
-                error!("Failed to get response text: {}", e);
+        if (200..300).contains(&status) {
+            let response_text = std::str::from_utf8(&reply.body).map_err(|e| {
+                error!("Non-UTF8 VertexAI embeddings response: {}", e);
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
             debug!("Embeddings response body: {}", response_text);
@@ -527,9 +594,9 @@ impl Provider for VertexAIProvider {
                 },
             })
         } else {
-            let error_text = response.text().await.unwrap_or_default();
+            let error_text = String::from_utf8_lossy(&reply.body);
             error!("VertexAI API request error: {}", error_text);
-            Err(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
     }
 }
@@ -554,7 +621,8 @@ impl VertexAIProvider {
 
         Self {
             config: config.clone(),
-            http_client: client,
+            http_client: VertexAIHttp::new(VertexAuth::TestToken),
+            stream_client: client,
             project_id,
             location,
         }
