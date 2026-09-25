@@ -3416,6 +3416,7 @@ dependencies = [
  "hashtrinity 0.1.0",
  "headroom-core",
  "http 1.5.0",
+ "kleis 0.1.0",
  "log",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -4192,6 +4193,10 @@ dependencies = [
 [[package]]
 name = "kleis"
 version = "0.1.0"
+
+[[package]]
+name = "kleis"
+version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
 
 [[package]]
@@ -4503,7 +4508,7 @@ version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
 dependencies = [
  "hashtrinity 0.1.0",
- "kleis",
+ "kleis 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd)",
  "pii-core",
  "sangsec",
  "serde_json",
@@ -10113,10 +10118,10 @@ dependencies = [
 ]
 
 [[patch.unused]]
-name = "sangdb"
-version = "0.1.0"
-
-[[patch.unused]]
 name = "ruler"
 version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/ruler.git?branch=main#bb42d5e698d03cdea5f91f9a2a3e308ed7cb1673"
+
+[[patch.unused]]
+name = "sangdb"
+version = "0.1.0"

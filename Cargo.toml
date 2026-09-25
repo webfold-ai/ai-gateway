@@ -112,6 +112,13 @@ relayfold = { path = "/home/ctown/projects/relayfold" }
 # directly here does not pull a second copy — cargo reuses the existing graph entry.
 sangsec = { git = "https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git", branch = "main" }
 
+# Ptyktos/kleis — platform credential plane (Phase 2.1 slice 2/2). Path dep:
+# ai-gateway derives the API-key-auth master via `Seal::from_seed(server_secret)
+# .key_for("auth/api-key")`, so it needs the kleis `Seal` type in its own
+# compile graph. kleis's own dep tree (hashtrinity) matches the one ai-gateway
+# already ships, so this dep is a single-crate pull.
+kleis = { path = "/home/ctown/projects/kleis", default-features = false }
+
 # Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
 # (counter/gauge/histogram, Prometheus text exposition) that fleet-daemon already uses
 # for `/metrics`. Phase 2.5 of RFC 0023. Pulled from the same `Ptyktos/fold` rev that
