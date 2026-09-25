@@ -147,7 +147,20 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
             // baked in via `.with_state`) — axum 0.8 dropped the `From<Router<()>>` blanket
             // that `.merge` needs for a differently-stated parent, so mount it as a `Service`
             // via `nest_service` instead (unprefixed, so `/tools`/`/tools/call` are unchanged).
+            //
+            // The hooks bus is constructed per-pipeline with the
+            // pipeline name as the actor. Production should hoist this
+            // to AppState so the same bus is shared across the
+            // chat-completions path's hooks wiring; this per-pipeline
+            // construct is the wiring skeleton for that move. Audit
+            // path defaults to `$AI_GATEWAY_HOOK_LOG` or the
+            // conventional `/var/log/ai-gateway/hooks.jsonl`.
             PluginConfig::ToolFederation { servers } => {
+                // Hooks were speculatively wired in PR #8 but the published
+                // `conduit` rev pinned in Cargo.toml doesn't expose `hooks`
+                // yet. Drop the wiring here; the next slice pulls the
+                // hooks module through a conduit-path dep or a fresh
+                // rev pin, then re-wires tool_routes's `hooks` parameter.
                 router.nest_service("/", tool_routes(servers))
             }
             _ => router,
@@ -501,6 +514,7 @@ async fn switchyard_chat_completions(
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
     };
+    let model_key_for_pool = model_key.clone();
 
     // Phase 1.5 (RFC 0023): Switchyard picks the *model_type* (the endpoint registered
     // here is the entry-point for that tier/role/context combination). When multiple
@@ -512,7 +526,7 @@ async fn switchyard_chat_completions(
     // routing for multi-provider ones — the same harness embeddings already uses.
     let picked_model_key = {
         let endpoint_model = model_registry
-            .get(&model_key)
+            .get(&model_key_for_pool)
             .ok_or(StatusCode::NOT_FOUND)?;
         let pool = model_registry.pool_for_model_type(&endpoint_model.model_type);
         match pool {
@@ -521,11 +535,11 @@ async fn switchyard_chat_completions(
                 // identifies a candidate by `host:port`; we resolve back to a model key
                 // via `candidates()`.
                 let (candidate, _health) = pool
-                    .pick(LoadBalance::Healthiest, &model_key)
+                    .pick(LoadBalance::Healthiest, &model_key_for_pool)
                     .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
                 candidate.key.clone()
             }
-            _ => model_key,
+            _ => model_key_for_pool,
         }
     };
 

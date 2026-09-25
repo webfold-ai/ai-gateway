@@ -23,13 +23,14 @@
 //! log / meter / rate-limit per-tenant without re-parsing the Authorization
 //! header.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
-    middleware::{FromRef, Next},
+    middleware::Next,
     response::Response,
 };
 use hashtrinity::crypto::{hmac_sha256, sha256};
@@ -47,7 +48,7 @@ pub fn derive_hmac_key(server_secret: &str) -> Vec<u8> {
 /// One row in the API key table. The `key_digest` is `HMAC-SHA256(server_secret, raw_key)`,
 /// stored as 64 lowercase hex chars. The raw key is never persisted anywhere — operators
 /// compute the digest from the raw key out-of-band and paste only the digest into the YAML.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct ApiKeyEntry {
     pub tenant_id: String,
     /// SHA-256(server_secret) — the server's HMAC key. Pulled from `API_KEY_SERVER_SECRET`
@@ -199,18 +200,6 @@ pub async fn auth_middleware(
 
     request.extensions_mut().insert(AuthedCredential(credential.clone()));
     Ok(next.run(request).await)
-}
-
-impl FromRef<Arc<AppState>> for Arc<ApiKeyTable> {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        state.api_keys.clone()
-    }
-}
-
-impl FromRef<Arc<AppState>> for Arc<bedrock::runtime::metrics::Registry> {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        state.app_metrics.clone()
-    }
 }
 
 #[cfg(test)]

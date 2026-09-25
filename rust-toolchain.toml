@@ -1,5 +1,4 @@
 [toolchain]
-# 1.88 was too old for headroom-core's tree-sitter/tree-sitter-language deps (need >=1.90);
-# bumped to unblock that, not a deliberate MSRV choice otherwise.
-channel = "1.90"
+# Pin the compiler used for the gateway's dependency graph and validation.
+channel = "1.96.1"
 components = ["rustfmt", "clippy"]

@@ -26,6 +26,8 @@ fn default_enabled_true_lib() -> bool {
 #[derive(Deserialize, Debug)]
 struct YamlRoot {
     #[serde(default)]
+    api_keys: Vec<crate::auth::ApiKeyEntry>,
+    #[serde(default)]
     providers: Vec<Provider>,
     #[serde(default)]
     models: Vec<ModelConfig>,
@@ -72,6 +74,7 @@ pub fn load_config(path: &str) -> Result<GatewayConfig, Box<dyn std::error::Erro
     let yaml_root: YamlRoot = serde_yaml::from_str(&contents_with_env)?;
 
     let gateway_config = GatewayConfig {
+        api_keys: yaml_root.api_keys,
         providers: yaml_root.providers,
         models: yaml_root.models,
         pipelines: yaml_root
