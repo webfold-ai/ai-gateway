@@ -3422,7 +3422,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
  "regex",
- "relayfold",
+ "relayfold 0.1.0",
  "reqwest 0.12.28",
  "reqwest-streams",
  "sangsec",
@@ -3442,6 +3442,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "transport",
  "utoipa",
  "utoipa-scalar",
  "utoipa-swagger-ui",
@@ -6007,6 +6008,14 @@ dependencies = [
 [[package]]
 name = "relayfold"
 version = "0.1.0"
+dependencies = [
+ "hashtrinity 0.1.0",
+]
+
+[[package]]
+name = "relayfold"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/relayfold.git?branch=main#7071305d305bb3ba0eea1adbcea5f52eaf06662a"
 dependencies = [
  "hashtrinity 0.1.0",
 ]
@@ -8846,6 +8855,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "transport"
+version = "0.1.0"
+dependencies = [
+ "bytes 1.12.1",
+ "hashtrinity 0.1.0",
+ "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold.git?branch=main)",
+ "rustls 0.23.45",
+ "rustls-native-certs 0.8.4",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls 0.26.5",
+ "tracing",
+]
+
+[[package]]
 name = "tree-sitter"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10087,10 +10113,10 @@ dependencies = [
 ]
 
 [[patch.unused]]
+name = "sangdb"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "ruler"
 version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/ruler.git?branch=main#bb42d5e698d03cdea5f91f9a2a3e308ed7cb1673"
-
-[[patch.unused]]
-name = "sangdb"
-version = "0.1.0"

@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use axum::http::StatusCode;
-use reqwest::Client;
 use tracing::info;
 
 use super::models::{AnthropicChatCompletionRequest, AnthropicChatCompletionResponse};
+use super::transport_compat::AnthropicHttp;
 use crate::config::models::{ModelConfig, Provider as ProviderConfig};
 use crate::models::chat::{ChatCompletionRequest, ChatCompletionResponse};
 use crate::models::completion::{CompletionRequest, CompletionResponse};
@@ -14,7 +14,7 @@ use crate::types::ProviderType;
 pub struct AnthropicProvider {
     api_key: String,
     config: ProviderConfig,
-    http_client: Client,
+    http_client: AnthropicHttp,
 }
 
 #[async_trait]
@@ -23,7 +23,7 @@ impl Provider for AnthropicProvider {
         Self {
             api_key: config.api_key.clone(),
             config: config.clone(),
-            http_client: Client::new(),
+            http_client: AnthropicHttp::new(config.api_key.clone()),
         }
     }
 
@@ -68,36 +68,30 @@ impl Provider for AnthropicProvider {
         }
 
         let request = AnthropicChatCompletionRequest::from(payload);
-        let response = self
+        let reply = self
             .http_client
-            .post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&request)
-            .send()
+            .post_messages(&request)
             .await
             .map_err(|e| {
                 eprintln!("Anthropic API request error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
 
-        let status = response.status();
-        if status.is_success() {
+        let status = reply.status;
+        if (200..300).contains(&status) {
             if request.stream.unwrap_or(false) {
                 unimplemented!()
             } else {
-                let anthropic_response: AnthropicChatCompletionResponse = response
-                    .json()
-                    .await
-                    .expect("Failed to parse Anthropic response");
+                let anthropic_response: AnthropicChatCompletionResponse =
+                    serde_json::from_slice(&reply.body).expect("Failed to parse Anthropic response");
                 Ok(ChatCompletionResponse::NonStream(anthropic_response.into()))
             }
         } else {
             eprintln!(
                 "Anthropic API request error: {}",
-                response.text().await.unwrap()
+                String::from_utf8_lossy(&reply.body)
             );
-            Err(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
     }
 
