@@ -9,6 +9,7 @@ mod otel;
 // directly (see that module's doc comment). Re-enable only once this is finished (add `rayon`,
 // fix the import paths) or delete it if it's confirmed superseded.
 // pub mod auto;
+pub mod app_metrics;
 pub mod headroom_compress;
 pub mod pipeline;
 pub mod quota;

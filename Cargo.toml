@@ -105,6 +105,14 @@ guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict
 # the resulting hashtrinity (branch=main) edge into the same vendored source the
 # rest of the tree already compiles. RFC 0023 §3.1 / Phase 1.3.
 relayfold = { path = "/home/ctown/projects/relayfold" }
+
+# Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
+# (counter/gauge/histogram, Prometheus text exposition) that fleet-daemon already uses
+# for `/metrics`. Phase 2.5 of RFC 0023. Pulled from the same `Ptyktos/fold` rev that
+# is already in Cargo.lock, so no extra compile cost (the bedrock package was already
+# being built via the fold dep tree; declaring it directly is a `package = "bedrock"`
+# re-export, not a new source).
+bedrock = { git = "https://github.com/Ptyktos/fold", rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8", package = "bedrock" }
 # Prompt-injection detection (local rules) + PII detection (a real HTTP consult with pii-svc,
 # `pii-consult` feature) over the incoming chat text — a real gap this workspace had none of
 # (Switchyard/verdict-consult pick a model TIER, they never inspect the request's own content for

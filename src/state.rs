@@ -4,6 +4,7 @@ use crate::config::models::GatewayConfig;
 use crate::providers::registry::ProviderRegistry;
 use anyhow::{Context, Result};
 use axum::{Router, body::Body, extract::Request};
+use bedrock::runtime::metrics::Registry;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use tower::ServiceExt;
@@ -34,12 +35,13 @@ struct InnerAppState {
 }
 
 impl InnerAppState {
-    fn new(initial_config: GatewayConfig) -> Result<Self> {
+    fn new(initial_config: GatewayConfig, app_metrics: Arc<Registry>) -> Result<Self> {
         let config_hash = calculate_config_hash(&initial_config);
         let provider_registry_arc = Arc::new(ProviderRegistry::new(&initial_config.providers)?);
         let model_registry_arc = Arc::new(ModelRegistry::new(
             &initial_config.models,
             provider_registry_arc.clone(),
+            app_metrics,
         )?);
         Ok(Self {
             config: initial_config,
@@ -54,12 +56,21 @@ impl InnerAppState {
 pub struct AppState {
     inner: Arc<RwLock<InnerAppState>>,
     current_router: Arc<RwLock<Arc<Router>>>,
+    /// Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
+    /// (counter / gauge / histogram, Prometheus text exposition) that fleet-daemon also uses.
+    /// Exposed alongside axum-prometheus on `/metrics` so HTTP-level metrics from
+    /// axum-prometheus and application-level metrics (chat completions, tokens,
+    /// ProviderPool latency fusion) coexist on the same endpoint. Cheap to clone
+    /// (every field is `Arc`-shared), so handlers hold an `Arc<Registry>` not the bare
+    /// value. Phase 2.5 of RFC 0023.
+    pub app_metrics: Arc<Registry>,
 }
 
 impl AppState {
     pub fn new(initial_config: GatewayConfig) -> Result<Self> {
-        let inner_app_state =
-            InnerAppState::new(initial_config).context("Failed to create initial InnerAppState")?;
+        let app_metrics = Arc::new(Registry::new());
+        let inner_app_state = InnerAppState::new(initial_config, app_metrics.clone())
+            .context("Failed to create initial InnerAppState")?;
 
         // Build initial router
         let initial_router = Self::build_router_for_config(
@@ -71,6 +82,7 @@ impl AppState {
         Ok(Self {
             inner: Arc::new(RwLock::new(inner_app_state)),
             current_router: Arc::new(RwLock::new(Arc::new(initial_router))),
+            app_metrics,
         })
     }
 
@@ -134,9 +146,12 @@ impl AppState {
         }
 
         let new_provider_registry = Arc::new(ProviderRegistry::new(&new_config.providers)?);
+        // The same `Arc<Registry>` is passed in: metric history persists across config
+        // reloads, so a counter incremented before a reload is still visible after.
         let new_model_registry = Arc::new(ModelRegistry::new(
             &new_config.models,
             new_provider_registry.clone(),
+            self.app_metrics.clone(),
         )?);
 
         let new_router =
