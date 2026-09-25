@@ -256,6 +256,12 @@ async fn main() -> anyhow::Result<()> {
             anyhow::anyhow!("Failed to bind LLM Gateway to {gateway_bind_address}: {e}")
         })?;
 
+    // Phase 2.5 slice 2/2 — publish the gateway's dialkey record so
+    // fleet-daemon-style probes can discover /metrics, /health, and
+    // /api/v1/chat/completions via pkarr/pkarr-relay. Mirrors the
+    // fleet-daemon::publish_dialkey pattern verbatim.
+    crate::dialkey_publish::spawn(&gateway_bind_address);
+
     // Start servers based on mode
     match management_router_opt {
         Some(management_router) => {

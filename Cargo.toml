@@ -118,6 +118,9 @@ sangsec = { git = "https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git", bran
 # compile graph. kleis's own dep tree (hashtrinity) matches the one ai-gateway
 # already ships, so this dep is a single-crate pull.
 kleis = { path = "/home/ctown/projects/kleis", default-features = false }
+# Phase 2.5 slice 2/2 — dialkey publishing mirrors fleet-daemon/src/main.rs
+# which uses `local_ip_address::local_ip()` to get the bind-side IP.
+local-ip-address = "0.6"
 
 # Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
 # (counter/gauge/histogram, Prometheus text exposition) that fleet-daemon already uses
@@ -154,7 +157,14 @@ headroom-core = { git = "https://github.com/Ptyktos/headroom.git", rev = "356f80
 
 # Resource/context aggregation middleware — artifact server (uploads,
 # versions, review links, comments), MCP client + federation, hcom bus.
-conduit = { git = "https://github.com/Ptyktos/conduit", rev = "090910b09d4d47380d41e0014d257c131ad02c0f" }
+# conduit: pinned to the local checkout so the hooks surface
+# (src/hooks.rs, dispatch_federated_with_hooks) added in commits
+# ddb3fd6..HEAD on ~/projects/conduit is visible to this crate.
+# Production should bump to a published rev once those hooks commits
+# are merged to origin/main and a tag exists; the only consumer of
+# `conduit::hooks` here is the dispatcher call inside
+# pipelines::tools::federation::call_federated_with_hooks.
+conduit = { path = "../conduit" }
 
 # telos-client's and headroom-core's own Cargo.toml files (separate repos) still float
 # their transitive hashtrinity dep on unpinned branch=main. Cargo treats a branch edge and
