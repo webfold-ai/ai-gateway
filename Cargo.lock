@@ -1022,6 +1022,7 @@ dependencies = [
  "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
  "libc",
  "memoryfold 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
+ "modelfold 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
  "rayon",
  "rustls 0.23.45",
  "rustls-native-certs 0.8.4",
@@ -1335,6 +1336,16 @@ checksum = "7b02b629252fe8ef6460461409564e2c21d0c8e77e0944f3d189ff06c4e932ad"
 name = "cast-cli-macro"
 version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git?branch=main#d133c1a1610d6f4d5b111ab8f3f62d0595f2fe9a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "cast-cli-macro"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3397,6 +3408,7 @@ dependencies = [
  "axum 0.8.9",
  "axum-prometheus",
  "axum-test",
+ "bedrock",
  "chrono",
  "conduit",
  "futures",
@@ -3413,6 +3425,7 @@ dependencies = [
  "relayfold",
  "reqwest 0.12.28",
  "reqwest-streams",
+ "sangsec",
  "sentryfold",
  "serde",
  "serde_json",
@@ -4618,7 +4631,21 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "transcode",
+ "transcode 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/transcode.git?branch=main)",
+]
+
+[[package]]
+name = "modelfold"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
+dependencies = [
+ "cast-cli-macro 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
+ "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
+ "libc",
+ "rayon",
+ "serde",
+ "serde_json",
+ "transcode 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
 ]
 
 [[package]]
@@ -4632,7 +4659,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "transcode",
+ "transcode 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/transcode.git?branch=main)",
 ]
 
 [[package]]
@@ -8808,6 +8835,14 @@ version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/transcode.git?branch=main#c0d3881f5abd5069e82181964bd635bb7d7ebd37"
 dependencies = [
  "hashtrinity 0.1.0",
+]
+
+[[package]]
+name = "transcode"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
+dependencies = [
+ "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
 ]
 
 [[package]]

@@ -105,6 +105,12 @@ guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict
 # the resulting hashtrinity (branch=main) edge into the same vendored source the
 # rest of the tree already compiles. RFC 0023 §3.1 / Phase 1.3.
 relayfold = { path = "/home/ctown/projects/relayfold" }
+# Ptyktos/sangsec — the platform-native rule form (SecRule) used by Ptyktos/talon's MILTER,
+# Ptyktos/opsfold, Ptyktos/syndesi, and now by ai-gateway's supplemental prompt-injection
+# signal. Same source as Ptyktos/sangsec (Phase 3 RFC 0023); Cargo.lock pins the revision.
+# The transitive declaration in Ptyktos/fold (already in Cargo.lock) means adding it
+# directly here does not pull a second copy — cargo reuses the existing graph entry.
+sangsec = { git = "https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git", branch = "main" }
 
 # Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
 # (counter/gauge/histogram, Prometheus text exposition) that fleet-daemon already uses
