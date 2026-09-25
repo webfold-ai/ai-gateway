@@ -1,5 +1,6 @@
 pub mod ai_models;
 pub mod artifact_routes;
+pub mod auth;
 pub mod config;
 pub mod management;
 pub mod models;
