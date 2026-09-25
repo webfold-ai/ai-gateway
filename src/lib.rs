@@ -6,6 +6,7 @@ pub mod management;
 pub mod models;
 pub mod openapi;
 pub mod pipelines;
+pub mod policies;
 pub mod providers;
 pub mod routes;
 pub mod state;
