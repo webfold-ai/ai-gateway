@@ -173,6 +173,36 @@ hashtrinity_derive = { path = "./.vendor/hashtrinity/hashtrinity/hashtrinity_der
 name = "hub_lib"
 path = "src/lib.rs"
 
+[features]
+# Opt-in backend swap: when enabled, the Anthropic provider's HTTP client
+# uses Ptyktos/transport's rustls + pkarr-aware client. Without this
+# feature flag, the provider keeps the existing reqwest path. Phase 4.2
+# of RFC 0023 (transport HTTP migration) — the flag exists so the
+# migration is operator-controlled and the default build keeps running.
+#
+# `dep:transport` is the *active* dep brought in by `--features transport`;
+# declaring it as `optional` lets the default build skip the whole transport
+# closure (currently ~250 crates including the quinn tokio QUIC stack).
+transport = ["dep:transport"]
+
+[dependencies.transport]
+# Ptyktos/transport — the platform's HTTP-over-rustls + pkarr + native
+# transport client. Path dep (not git) for the same reason relayfold uses
+# a path dep: relayfold's own deps float `hashtrinity` on `branch=main`,
+# which Cargo treats as a distinct source from this crate's pinned
+# `rev=0bcfe0e7`. The existing `[patch]` section below collapses that
+# into the same vendored hashtrinity the rest of the tree already compiles.
+#
+# `default-features = false` + the `features` list below enables only what
+# the Anthropic HTTP client needs (tokio + rustls + tracing via `native`),
+# avoiding the QUIC closure that `runtime-quinn` would pull in. Other
+# transport features (`bind-edge-dns`, `runtime-quinn`) stay off.
+package = "transport"
+path = "/home/ctown/projects/transport"
+optional = true
+default-features = false
+features = ["native"]
+
 [dev-dependencies]
 surf = "2.3.2"
 surf-vcr = "0.2.0"
