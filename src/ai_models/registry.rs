@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bedrock::runtime::metrics::Registry;
 use relayfold::LoadBalance;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,12 +18,20 @@ pub struct ModelRegistry {
     /// `relayfold::Backends`, so a single model_type registered against N providers gives
     /// round-robin / weighted / consistent / healthiest selection across them. RFC 0023 §3.1.
     pools: HashMap<String, Arc<ProviderPool>>,
+    /// Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
+    /// (Phase 2.5 of RFC 0023). Owned here because every handler that talks to a model also
+    /// wants to record latency / error counts; carrying the registry on the same struct that
+    /// carries the routing primitives means a handler takes only one `State<Arc<ModelRegistry>>`.
+    /// Cheap to clone (every field is `Arc`-shared). Trade-off: counters reset on a config
+    /// reload (the registry is rebuilt) — fine for observability, NOT fine for SLI counters.
+    pub app_metrics: Arc<Registry>,
 }
 
 impl ModelRegistry {
     pub fn new(
         model_configs: &[ModelConfig],
         provider_registry: Arc<ProviderRegistry>,
+        app_metrics: Arc<Registry>,
     ) -> Result<Self> {
         let mut models = HashMap::new();
 
@@ -66,7 +75,11 @@ impl ModelRegistry {
             );
         }
 
-        Ok(Self { models, pools })
+        Ok(Self {
+            models,
+            pools,
+            app_metrics,
+        })
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<ModelInstance>> {
@@ -281,7 +294,7 @@ mod tests {
         // use the production `ProviderRegistry` at all because the mock is constructable
         // directly and we exercise the pool-building logic only.
         let _ = provider_keys;
-        ModelRegistry { models, pools }
+        ModelRegistry { models, pools, app_metrics: Arc::new(Registry::new()) }
     }
 
     #[test]

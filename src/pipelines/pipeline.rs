@@ -21,6 +21,7 @@ use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
 use crate::types::ProviderType;
 
+use bedrock::runtime::metrics::Registry;
 use relayfold::LoadBalance;
 use crate::{
     ai_models::registry::ModelRegistry,
@@ -609,9 +610,18 @@ pub async fn embeddings(
             // Set vendor now that we know which model/provider we're using
             tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
 
+            let start = std::time::Instant::now();
             let response = model.embeddings(payload.clone()).await.inspect_err(|e| {
                 eprintln!("Embeddings error for model {}: {e:?}", model.name);
             })?;
+            // Phase 2.5 (RFC 0023): Ptyktos/bedrock metrics. The histogram is
+            // pre-registered so the first observation creates the buckets; subsequent
+            // observations fuse into the same histogram.
+            crate::pipelines::app_metrics::record_provider_latency(
+                &model_registry.app_metrics,
+                &model.name,
+                start.elapsed(),
+            );
             tracer.log_success(&response);
             let mut resp = Json(response).into_response();
             inject_provider_header(&mut resp, &model.provider.r#type());
@@ -751,7 +761,7 @@ mod tests {
     async fn test_models_endpoint() {
         let provider_registry = create_test_provider_registry();
         let model_configs = create_model_configs(vec!["test-model"]);
-        let model_registry = ModelRegistry::new(&model_configs, provider_registry).unwrap();
+        let model_registry = ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap();
         let pipeline = create_test_pipeline(vec!["test-model"]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -802,7 +812,7 @@ mod tests {
         ];
 
         let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry).unwrap());
+            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
         let pipeline = create_test_pipeline(vec!["test-model-1", "test-model-2"]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -825,7 +835,7 @@ mod tests {
         let provider_registry = create_test_provider_registry();
         let model_configs = create_model_configs(vec![]);
         let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry).unwrap());
+            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
         let pipeline = create_test_pipeline(vec![]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -843,7 +853,7 @@ mod tests {
         let model_configs =
             create_model_configs(vec!["test-model-1", "test-model-2", "test-model-3"]);
         let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry).unwrap());
+            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
         let pipeline = create_test_pipeline(vec!["test-model-1", "test-model-3"]); // Only include 2 of 3 models
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -959,7 +969,7 @@ mod tests {
         }];
 
         let model_registry =
-            ModelRegistry::new(&model_configs, Arc::new(provider_registry)).unwrap();
+            ModelRegistry::new(&model_configs, Arc::new(provider_registry), Arc::new(Registry::new())).unwrap();
 
         let pipeline = Pipeline {
             name: "test".to_string(),
@@ -992,7 +1002,7 @@ mod tests {
         }];
 
         let model_registry =
-            ModelRegistry::new(&model_configs, Arc::new(provider_registry)).unwrap();
+            ModelRegistry::new(&model_configs, Arc::new(provider_registry), Arc::new(Registry::new())).unwrap();
 
         let pipeline = Pipeline {
             name: "test".to_string(),

@@ -4,6 +4,7 @@ use axum::{
     routing::post,
 };
 use axum_prometheus::PrometheusMetricLayerBuilder;
+use bedrock::runtime::metrics::Registry;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -18,13 +19,39 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .with_default_metrics()
         .build_pair();
 
+    // Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
+    // that fleet-daemon already uses for its dialkey-published `/metrics`. Same render format
+    // (Prometheus text exposition); appended to the axum-prometheus output so existing
+    // scrapers still see HTTP-level metrics (request counts, latency) AND application-level
+    // metrics (chat completions, tokens, ProviderPool latency fusion) on the same endpoint.
+    // The Ptyktos-native renderer is the one this stack is converging on — see
+    // `Ptyktos/fleet-daemon/src/main.rs:60-65` for the canonical pattern (and the
+    // `Arc<Registry>` shape, which is what we hold here).
+    let app_metrics = state.app_metrics.clone();
+
     // Create a dynamic service that forwards to the current pipeline router
     let dynamic_service = DynamicPipelineService::new(state.clone());
 
+    let metrics_handle = metric_handle;
+    let app_metrics_for_route = app_metrics.clone();
     Router::new()
         .nest_service("/api/v1", dynamic_service)
         .route("/health", get(|| async { "Working!" }))
-        .route("/metrics", get(|| async move { metric_handle.render() }))
+        .route(
+            "/metrics",
+            get(move || {
+                let mut out = metrics_handle.render();
+                let app = app_metrics_for_route.render();
+                if !app.is_empty() {
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push('\n');
+                    out.push_str(&app);
+                }
+                async move { out }
+            }),
+        )
         // Add OpenAPI documentation endpoints
         .route(
             "/api-docs/openapi.json",
