@@ -1,27 +1,39 @@
 //! API key authentication middleware — Phase 2.1 of RFC 0023.
 //!
-//! Today the gateway has zero auth on incoming requests — anyone who can reach
-//! the listener can drive chat completions, embeddings, completions against
-//! the configured upstreams. This module adds the missing auth layer in
-//! kleis-style: API keys are stored as `HMAC-SHA256(server_secret, raw_key)`
-//! digests, and the middleware re-computes the digest on every request and
-//! compares in constant time. Plaintext keys are never logged, never written
-//! to disk, and never appear in any trace — the gateway only ever holds the
-//! expected-digest side.
+//! The platform binds ai-gateway auth to `kleis::Seal::from_seed(server_secret)
+//! .key_for("auth/api-key")`:
 //!
-//! Why HMAC over plaintext comparison: an attacker reading the YAML or
-//! tracing a config reload must not get a usable credential. Comparing digests
-//! means the stored secret is decoupled from the wire secret — `kleis_seal`
-//! is the same shape (HMAC over a master seed) and the next slice is to swap
-//! `hashtrinity::crypto::hmac_sha256` for `biota_kleis::kleis_seal::Seal`
-//! once ai-gateway takes the biota-kleis path dep (which currently requires
-//! pulling the whole biota workspace — a non-trivial dep-tree decision that
-//! is out of scope for this slice).
+//! * The server secret is held only at startup; the master is derived through
+//!   `kleis::Seal` (same primitive sangdb uses to seal its root secret).
+//! * The path string `"auth/api-key"` distinguishes auth-master from any other
+//!   sealed-credential path so two `Seal::from_seed` instances under different
+//!   seeds cannot collide.
+//! * API keys are stored as `HMAC-SHA256(master, raw_key)` digests in a dense
+//!   hash table; the per-request path computes the same HMAC under the same
+//!   `kleis::Seal` master and compares in constant time.
+//! * Plaintext keys are never logged, never written to disk, and never appear
+//!   in any trace — the gateway only ever holds the expected-digest side.
 //!
 //! The middleware attaches the resolved [`Credential`] to the request
 //! extensions so downstream handlers (chat, embeddings, completions) can
 //! log / meter / rate-limit per-tenant without re-parsing the Authorization
 //! header.
+//!
+//! ## What this slice does (Phase 2.1 slice 2/2)
+//!
+//! * Routes the master-key derivation through `kleis::Seal::from_seed` +
+//!   `key_for` so the platform has one credential primitive, not two.
+//! * Keeps the per-request `hmac_sha256(master, raw_key)` shape unchanged —
+//!   the surface (raw key in, digest out) is identical, only the master
+//!   generator changed.
+//!
+//! ## What the next slice does
+//!
+//! Swap the per-key HMAC for `kleis::Seal::seal` + `kleis::Seal::open` once
+//! the key table stores sealed credentials rather than digests. Today's table
+//! is already keyed by digest (no plaintext at rest); sealed storage adds
+//! tamper-detection on the operator's authoring flow without changing the
+//! request path.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -149,9 +161,11 @@ impl ApiKeyTable {
     }
 
     /// Look up a credential by raw key. Returns `Some(credential)` only if the supplied
-    /// raw key, when HMAC'd with the server secret, matches a stored digest.
+    /// raw key, when HMAC'd under the `kleis::Seal::from_seed` master (path-bound to
+    /// `"auth/api-key"`), matches a stored digest. Phase 2.1 slice 2/2.
     pub fn resolve(&self, raw_key: &str, server_secret: &[u8]) -> Option<&Credential> {
-        let tag = hmac_sha256(server_secret, raw_key.as_bytes());
+        let master = kleis::Seal::from_seed(server_secret).key_for("auth/api-key");
+        let tag = hmac_sha256(&master, raw_key.as_bytes());
         let candidate = hex_lower(&tag);
         self.by_digest.get(&candidate)
     }
@@ -207,11 +221,13 @@ mod tests {
     use super::*;
     use hashtrinity::crypto::rand_bytes;
 
-    /// Operator flow: pick a 32-byte raw key, compute `HMAC-SHA256(server_secret, raw_key)`,
-    /// paste the hex into the YAML. We do the same here.
-    fn make_entry(server_secret: &[u8], tenant: &str) -> (String, String) {
+    /// Operator flow: pick a 32-byte raw key, compute the digest under the
+    /// `kleis::Seal` master (path `"auth/api-key"`), paste the hex into the YAML.
+    /// We mirror that computation here.
+    fn make_entry(server_secret: &[u8], _tenant: &str) -> (String, String) {
         let raw_key = hex_lower(&rand_bytes(32));
-        let tag = hex_lower(&hmac_sha256(server_secret, raw_key.as_bytes()));
+        let master = kleis::Seal::from_seed(server_secret).key_for("auth/api-key");
+        let tag = hex_lower(&hmac_sha256(&master, raw_key.as_bytes()));
         (raw_key, tag)
     }
 
