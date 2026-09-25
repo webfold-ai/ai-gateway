@@ -501,8 +501,35 @@ async fn switchyard_chat_completions(
         }
     };
 
+    // Phase 1.5 (RFC 0023): Switchyard picks the *model_type* (the endpoint registered
+    // here is the entry-point for that tier/role/context combination). When multiple
+    // providers serve the same `model_type`, the `ProviderPool` for that type picks one
+    // — round-robin / weighted / consistent / healthiest per the caller's `LoadBalance`.
+    // When only one provider serves the type, the pool has one candidate and this call
+    // returns the same `ModelInstance` Switchyard would have picked. The chat_completions
+    // path stays observably identical for single-provider setups and gains cross-provider
+    // routing for multi-provider ones — the same harness embeddings already uses.
+    let picked_model_key = {
+        let endpoint_model = model_registry
+            .get(&model_key)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let pool = model_registry.pool_for_model_type(&endpoint_model.model_type);
+        match pool {
+            Some(pool) if pool.len() > 1 => {
+                // Multi-provider setup: let the pool pick. The pool's pick index
+                // identifies a candidate by `host:port`; we resolve back to a model key
+                // via `candidates()`.
+                let (candidate, _health) = pool
+                    .pick(LoadBalance::Healthiest, &model_key)
+                    .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+                candidate.key.clone()
+            }
+            _ => model_key,
+        }
+    };
+
     let model = model_registry
-        .get(&model_key)
+        .get(&picked_model_key)
         .ok_or(StatusCode::NOT_FOUND)?;
     tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
 
