@@ -1,6 +1,6 @@
 use crate::config::constants::stream_buffer_size_bytes;
 use crate::config::models::{ModelConfig, Provider as ProviderConfig};
-use crate::models::chat::{ChatCompletionRequest, ChatCompletionResponse};
+use crate::models::chat::{ChatCompletion, ChatCompletionRequest, ChatCompletionResponse};
 use crate::models::completion::{CompletionRequest, CompletionResponse};
 use crate::models::embeddings::{EmbeddingsRequest, EmbeddingsResponse};
 use crate::models::streaming::ChatCompletionChunk;
@@ -12,6 +12,8 @@ use reqwest::Client;
 use reqwest_streams::*;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
+
+use super::transport_compat::OpenAIHttp;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct OpenAIChatCompletionRequest {
@@ -50,7 +52,13 @@ impl From<ChatCompletionRequest> for OpenAIChatCompletionRequest {
 
 pub struct OpenAIProvider {
     config: ProviderConfig,
-    http_client: Client,
+    http_client: OpenAIHttp,
+    /// Streaming chat path keeps a separate reqwest client because
+    /// `reqwest_streams::JsonArrayStream` is reqwest-specific. When the
+    /// transport feature is on, every JSON endpoint goes through
+    /// OpenAIHttp; streaming stays on reqwest. Phase 4.2 slice 2/2 ships
+    /// this dual path — the streaming migration is a follow-up slice.
+    stream_client: Client,
 }
 
 impl OpenAIProvider {
@@ -66,9 +74,15 @@ impl OpenAIProvider {
 #[async_trait]
 impl Provider for OpenAIProvider {
     fn new(config: &ProviderConfig) -> Self {
+        let base_url = config
+            .params
+            .get("base_url")
+            .cloned()
+            .unwrap_or_else(|| "https://api.openai.com/v1".into());
         Self {
             config: config.clone(),
-            http_client: Client::new(),
+            http_client: OpenAIHttp::new(config.api_key.clone(), base_url),
+            stream_client: Client::new(),
         }
     }
 
@@ -99,40 +113,58 @@ impl Provider for OpenAIProvider {
         // Convert to OpenAI-specific request format
         let openai_request = OpenAIChatCompletionRequest::from(payload.clone());
 
-        let response = self
-            .http_client
-            .post(format!("{}/chat/completions", self.base_url()))
-            .header("Authorization", format!("Bearer {}", self.config.api_key))
-            .json(&openai_request)
-            .send()
-            .await
-            .map_err(|e| {
-                eprintln!("OpenAI API request error: {e}");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
-
-        let status = response.status();
-        if status.is_success() {
-            if payload.stream.unwrap_or(false) {
-                let stream =
-                    response.json_array_stream::<ChatCompletionChunk>(stream_buffer_size_bytes());
+        if payload.stream.unwrap_or(false) {
+            // Streaming chat path — reqwest + reqwest_streams for SSE chunking.
+            // The transport feature does not switch this path because
+            // `reqwest_streams::JsonArrayStream` is reqwest-specific;
+            // streaming migration is a follow-up slice.
+            let response = self
+                .stream_client
+                .post(format!("{}/chat/completions", self.base_url()))
+                .header("Authorization", format!("Bearer {}", self.config.api_key))
+                .json(&openai_request)
+                .send()
+                .await
+                .map_err(|e| {
+                    eprintln!("OpenAI API request error: {e}");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })?;
+            let status = response.status();
+            if status.is_success() {
+                let stream = response.json_array_stream::<ChatCompletionChunk>(stream_buffer_size_bytes());
                 Ok(ChatCompletionResponse::Stream(stream))
             } else {
-                response
-                    .json()
-                    .await
-                    .map(ChatCompletionResponse::NonStream)
-                    .map_err(|e| {
-                        eprintln!("OpenAI API response error: {e}");
-                        StatusCode::INTERNAL_SERVER_ERROR
-                    })
+                warn!(
+                    "OpenAI API request error: {}",
+                    response.text().await.unwrap()
+                );
+                Err(StatusCode::from_u16(status.as_u16())
+                    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
             }
         } else {
-            warn!(
-                "OpenAI API request error: {}",
-                response.text().await.unwrap()
-            );
-            Err(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            // Non-streaming chat path — feature-gated backend swap.
+            let reply = self
+                .http_client
+                .post_chat_completions(&openai_request)
+                .await
+                .map_err(|e| {
+                    eprintln!("OpenAI API request error: {e}");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })?;
+            let status = reply.status;
+            if (200..300).contains(&status) {
+                let chat: ChatCompletion = serde_json::from_slice(&reply.body).map_err(|e| {
+                    eprintln!("OpenAI API response error: {e}");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })?;
+                Ok(ChatCompletionResponse::NonStream(chat))
+            } else {
+                warn!(
+                    "OpenAI API request error: {}",
+                    String::from_utf8_lossy(&reply.body)
+                );
+                Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            }
         }
     }
 
@@ -141,30 +173,26 @@ impl Provider for OpenAIProvider {
         payload: CompletionRequest,
         _model_config: &ModelConfig,
     ) -> Result<CompletionResponse, StatusCode> {
-        let response = self
+        let reply = self
             .http_client
-            .post(format!("{}/completions", self.base_url()))
-            .header("Authorization", format!("Bearer {}", self.config.api_key))
-            .json(&payload)
-            .send()
+            .post_completions(&payload)
             .await
             .map_err(|e| {
                 eprintln!("OpenAI API request error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
-
-        let status = response.status();
-        if status.is_success() {
-            response.json().await.map_err(|e| {
+        let status = reply.status;
+        if (200..300).contains(&status) {
+            serde_json::from_slice(&reply.body).map_err(|e| {
                 eprintln!("OpenAI API response error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })
         } else {
             eprintln!(
                 "OpenAI API request error: {}",
-                response.text().await.unwrap()
+                String::from_utf8_lossy(&reply.body)
             );
-            Err(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
     }
 
@@ -173,30 +201,26 @@ impl Provider for OpenAIProvider {
         payload: EmbeddingsRequest,
         _model_config: &ModelConfig,
     ) -> Result<EmbeddingsResponse, StatusCode> {
-        let response = self
+        let reply = self
             .http_client
-            .post(format!("{}/embeddings", self.base_url()))
-            .header("Authorization", format!("Bearer {}", self.config.api_key))
-            .json(&payload)
-            .send()
+            .post_embeddings(&payload)
             .await
             .map_err(|e| {
                 eprintln!("OpenAI API request error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
-
-        let status = response.status();
-        if status.is_success() {
-            response.json().await.map_err(|e| {
+        let status = reply.status;
+        if (200..300).contains(&status) {
+            serde_json::from_slice(&reply.body).map_err(|e| {
                 eprintln!("OpenAI API response error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })
         } else {
             eprintln!(
                 "OpenAI API request error: {}",
-                response.text().await.unwrap()
+                String::from_utf8_lossy(&reply.body)
             );
-            Err(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
     }
 }
