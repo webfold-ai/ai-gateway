@@ -20,6 +20,8 @@ use crate::pipelines::telos_gate::{build_engine, telos_gate_middleware, TelosGat
 use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
 use crate::types::ProviderType;
+
+use relayfold::LoadBalance;
 use crate::{
     ai_models::registry::ModelRegistry,
     config::models::{Pipeline, PluginConfig},
@@ -564,15 +566,24 @@ pub async fn embeddings(
 ) -> impl IntoResponse {
     let mut tracer = OtelTracer::start("embeddings", &payload);
 
-    for model_key in model_keys {
-        let model = model_registry.get(&model_key).unwrap();
-
-        if payload.model == model.model_type {
+    // Phase 1.4 (RFC 0023): pick via the relayfold-backed `ProviderPool` for `payload.model`'s
+    // `model_type`. With one provider serving the model, the pool has one candidate and
+    // `pick` is identity. With multiple providers serving the same `model_type`, the pool
+    // round-robins / weighs / hashes / picks-healthiest across them. The `model_keys`
+    // list still gates access — a model_type that matches but isn't in the pipeline's
+    // allowed list is treated as "not in this pipeline", same as before.
+    if let Some(model) = crate::ai_models::registry::pick_model(
+        &model_registry,
+        &payload.model,
+        LoadBalance::RoundRobin,
+        &payload.model,
+    ) {
+        if model_keys.iter().any(|k| k == &model.name) {
             // Set vendor now that we know which model/provider we're using
             tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
 
             let response = model.embeddings(payload.clone()).await.inspect_err(|e| {
-                eprintln!("Embeddings error for model {model_key}: {e:?}");
+                eprintln!("Embeddings error for model {}: {e:?}", model.name);
             })?;
             tracer.log_success(&response);
             let mut resp = Json(response).into_response();
