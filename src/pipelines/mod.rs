@@ -14,6 +14,7 @@ pub mod headroom_compress;
 pub mod pipeline;
 pub mod quota;
 pub mod rtk_filter;
+pub mod per_tenant_quota;
 pub mod spend_ledger;
 pub mod switchyard;
 pub mod telos_gate;
