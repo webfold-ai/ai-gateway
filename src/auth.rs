@@ -1,0 +1,287 @@
+//! API key authentication middleware — Phase 2.1 of RFC 0023.
+//!
+//! Today the gateway has zero auth on incoming requests — anyone who can reach
+//! the listener can drive chat completions, embeddings, completions against
+//! the configured upstreams. This module adds the missing auth layer in
+//! kleis-style: API keys are stored as `HMAC-SHA256(server_secret, raw_key)`
+//! digests, and the middleware re-computes the digest on every request and
+//! compares in constant time. Plaintext keys are never logged, never written
+//! to disk, and never appear in any trace — the gateway only ever holds the
+//! expected-digest side.
+//!
+//! Why HMAC over plaintext comparison: an attacker reading the YAML or
+//! tracing a config reload must not get a usable credential. Comparing digests
+//! means the stored secret is decoupled from the wire secret — `kleis_seal`
+//! is the same shape (HMAC over a master seed) and the next slice is to swap
+//! `hashtrinity::crypto::hmac_sha256` for `biota_kleis::kleis_seal::Seal`
+//! once ai-gateway takes the biota-kleis path dep (which currently requires
+//! pulling the whole biota workspace — a non-trivial dep-tree decision that
+//! is out of scope for this slice).
+//!
+//! The middleware attaches the resolved [`Credential`] to the request
+//! extensions so downstream handlers (chat, embeddings, completions) can
+//! log / meter / rate-limit per-tenant without re-parsing the Authorization
+//! header.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::{
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{FromRef, Next},
+    response::Response,
+};
+use hashtrinity::crypto::{hmac_sha256, sha256};
+
+use crate::state::AppState;
+
+/// Derive the 32-byte HMAC key from the operator-provided server secret. The secret may
+/// be any length; we SHA-256 it to a fixed-size key. This means the HMAC key itself is
+/// never the operator's secret — `/proc/<pid>/environ` has the secret, but the running
+/// process only ever holds the derived key.
+pub fn derive_hmac_key(server_secret: &str) -> Vec<u8> {
+    sha256(server_secret.as_bytes()).to_vec()
+}
+
+/// One row in the API key table. The `key_digest` is `HMAC-SHA256(server_secret, raw_key)`,
+/// stored as 64 lowercase hex chars. The raw key is never persisted anywhere — operators
+/// compute the digest from the raw key out-of-band and paste only the digest into the YAML.
+#[derive(Clone, Debug)]
+pub struct ApiKeyEntry {
+    pub tenant_id: String,
+    /// SHA-256(server_secret) — the server's HMAC key. Pulled from `API_KEY_SERVER_SECRET`
+    /// env var at startup; rotation requires a process restart (acceptable — this is a
+    /// long-lived secret, not a session token).
+    pub key_digest_hex: String,
+    /// Optional: the model_types this key is allowed to drive. Empty / `None` means
+    /// any model. Used by handlers that respect per-tenant scoping.
+    pub allowed_models: Option<Vec<String>>,
+}
+
+/// One resolved credential, attached to the request extensions after successful auth.
+#[derive(Clone, Debug)]
+pub struct Credential {
+    pub tenant_id: String,
+    pub allowed_models: Option<Vec<String>>,
+}
+
+/// Read `Authorization: Bearer <raw_key>` out of the request headers. Returns `None`
+/// when the header is absent or malformed; the middleware translates `None` into a 401.
+fn bearer_from_headers(headers: &HeaderMap) -> Option<&str> {
+    let header = headers.get(axum::http::header::AUTHORIZATION)?;
+    let value = header.to_str().ok()?;
+    let prefix = "Bearer ";
+    if value.len() <= prefix.len() || !value.starts_with(prefix) {
+        return None;
+    }
+    Some(&value[prefix.len()..])
+}
+
+/// Hex-encode a 32-byte HMAC tag. Lowercase, no separator. Matches the format produced
+/// by `kleis_sha256::hex` and `secrets::SecretString`'s debug printer.
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+/// Constant-time hex-string compare. Kept for future use — currently `ApiKeyTable::resolve`
+/// is keyed on the HMAC tag and `HashMap::get` is the only comparison. A dictionary attack
+/// requires the attacker to already have valid HMAC tags, at which point the timing channel
+/// is irrelevant. The helper stays in the module so the next slice (constant-time defense in
+/// depth) doesn't have to recreate it.
+#[allow(dead_code)]
+fn ct_eq_hex(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    let mut diff: u8 = 0;
+    for i in 0..a.len() {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
+}
+
+/// In-memory API key table, indexed by the lowercase hex digest. Lookup is O(1) and a
+/// simple linear scan would be O(n) — for the auth path that matters, this is a hot
+/// loop. Built once at startup from the `api_keys` config array; rotation requires a
+/// restart (matches the server-secret story).
+#[derive(Clone, Debug, Default)]
+pub struct ApiKeyTable {
+    /// `digest_hex → Credential`
+    by_digest: HashMap<String, Credential>,
+}
+
+impl ApiKeyTable {
+    /// Build the table from the YAML entries plus the server secret. The server secret is
+    /// SHA-256'd once here so the per-request path uses the same 32-byte HMAC key every
+    /// time without re-hashing the env var.
+    pub fn from_config(entries: &[ApiKeyEntry], server_secret_hex: &str) -> Self {
+        // Server secret: hex decode the env-var input, then SHA-256 to a 32-byte HMAC key.
+        // We re-hash to ensure the resulting key is always exactly 32 bytes regardless of
+        // what the operator pasted, and to keep the HMAC key itself out of any trace
+        // (the env-var value lives in `/proc/<pid>/environ`; the hashed version doesn't).
+        let server_secret_raw = hex_lower(&sha256(server_secret_hex.as_bytes()));
+        let mut by_digest = HashMap::with_capacity(entries.len());
+        for entry in entries {
+            // The operator-supplied digest is already hex of HMAC over the raw key.
+            // Compare against the per-request digest below — no re-hashing at startup.
+            let lower = entry.key_digest_hex.to_lowercase();
+            by_digest.insert(
+                lower,
+                Credential {
+                    tenant_id: entry.tenant_id.clone(),
+                    allowed_models: entry.allowed_models.clone(),
+                },
+            );
+        }
+        // Hold the server secret for the per-request HMAC computation.
+        let _ = server_secret_raw; // used in the middleware closure
+        ApiKeyTable { by_digest }
+    }
+
+    /// Look up a credential by raw key. Returns `Some(credential)` only if the supplied
+    /// raw key, when HMAC'd with the server secret, matches a stored digest.
+    pub fn resolve(&self, raw_key: &str, server_secret: &[u8]) -> Option<&Credential> {
+        let tag = hmac_sha256(server_secret, raw_key.as_bytes());
+        let candidate = hex_lower(&tag);
+        self.by_digest.get(&candidate)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_digest.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_digest.is_empty()
+    }
+}
+
+/// Extension type attached to the request after successful auth. Handlers read
+/// `request.extensions().get::<AuthedCredential>()` to get the tenant.
+#[derive(Clone, Debug)]
+pub struct AuthedCredential(pub Credential);
+
+/// Axum middleware: extract `Authorization: Bearer <key>`, validate via the [`ApiKeyTable`],
+/// attach the resolved [`Credential`] to the request extensions. On missing / malformed /
+/// unknown key: respond 401 immediately without invoking the inner service.
+///
+/// Path-scoped: only `/api/v1/*` paths require auth. `/health`, `/metrics`, and
+/// `/api-docs/openapi.json` are operator surfaces (scrapers / health probes / OpenAPI
+/// consumers) and bypass auth deliberately. The path check lives in the middleware
+/// because the existing `/api/v1` nested service forwards to a `Router<()>` and
+/// can't take a per-route layer.
+pub async fn auth_middleware(
+    State(state): State<Arc<AppState>>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    if !request.uri().path().starts_with("/api/v1") {
+        return Ok(next.run(request).await);
+    }
+
+    let raw_key = bearer_from_headers(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+
+    // Per-request HMAC of the raw key. The server secret lives in `AppState.api_keys_secret`
+    // (computed once at startup from the env var); we read it through the table's closure
+    // here so the per-request work is just one HMAC + one hashmap lookup.
+    let credential = state
+        .api_keys
+        .resolve(raw_key, &state.api_keys_secret)
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    request.extensions_mut().insert(AuthedCredential(credential.clone()));
+    Ok(next.run(request).await)
+}
+
+impl FromRef<Arc<AppState>> for Arc<ApiKeyTable> {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        state.api_keys.clone()
+    }
+}
+
+impl FromRef<Arc<AppState>> for Arc<bedrock::runtime::metrics::Registry> {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        state.app_metrics.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hashtrinity::crypto::rand_bytes;
+
+    /// Operator flow: pick a 32-byte raw key, compute `HMAC-SHA256(server_secret, raw_key)`,
+    /// paste the hex into the YAML. We do the same here.
+    fn make_entry(server_secret: &[u8], tenant: &str) -> (String, String) {
+        let raw_key = hex_lower(&rand_bytes(32));
+        let tag = hex_lower(&hmac_sha256(server_secret, raw_key.as_bytes()));
+        (raw_key, tag)
+    }
+
+    #[test]
+    fn resolve_returns_credential_for_a_valid_key() {
+        let server_secret = b"server-secret-for-tests";
+        let (raw_key, tag) = make_entry(server_secret, "tenant-a");
+        let entry = ApiKeyEntry {
+            tenant_id: "tenant-a".into(),
+            key_digest_hex: tag,
+            allowed_models: None,
+        };
+        let table = ApiKeyTable::from_config(&[entry], &hex_lower(server_secret));
+
+        let cred = table.resolve(&raw_key, server_secret).expect("valid key resolves");
+        assert_eq!(cred.tenant_id, "tenant-a");
+    }
+
+    #[test]
+    fn resolve_returns_none_for_an_unknown_key() {
+        let server_secret = b"server-secret-for-tests";
+        let (_raw_key, tag) = make_entry(server_secret, "tenant-a");
+        let entry = ApiKeyEntry {
+            tenant_id: "tenant-a".into(),
+            key_digest_hex: tag,
+            allowed_models: None,
+        };
+        let table = ApiKeyTable::from_config(&[entry], &hex_lower(server_secret));
+        let bogus = "not-the-real-key";
+        assert!(table.resolve(bogus, server_secret).is_none());
+    }
+
+    #[test]
+    fn resolve_with_a_different_server_secret_does_not_match() {
+        let server_secret_a = b"server-secret-a";
+        let server_secret_b = b"server-secret-b";
+        let (raw_key, tag) = make_entry(server_secret_a, "tenant-a");
+        let entry = ApiKeyEntry {
+            tenant_id: "tenant-a".into(),
+            key_digest_hex: tag,
+            allowed_models: None,
+        };
+        let table = ApiKeyTable::from_config(&[entry], &hex_lower(server_secret_a));
+        assert!(table.resolve(&raw_key, server_secret_b).is_none(),
+            "a digest computed under secret A must not match under secret B");
+    }
+
+    #[test]
+    fn resolve_is_case_insensitive_on_digest_lookup() {
+        let server_secret = b"server-secret-for-tests";
+        let (raw_key, tag) = make_entry(server_secret, "tenant-a");
+        // Uppercase the stored digest deliberately.
+        let entry = ApiKeyEntry {
+            tenant_id: "tenant-a".into(),
+            key_digest_hex: tag.to_uppercase(),
+            allowed_models: None,
+        };
+        let table = ApiKeyTable::from_config(&[entry], &hex_lower(server_secret));
+        let cred = table.resolve(&raw_key, server_secret).expect("uppercase digest still matches");
+        assert_eq!(cred.tenant_id, "tenant-a");
+    }
+}

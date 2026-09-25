@@ -1,3 +1,4 @@
+use crate::auth::ApiKeyTable;
 use crate::ai_models::registry::ModelRegistry;
 use crate::config::hash::calculate_config_hash;
 use crate::config::models::GatewayConfig;
@@ -64,11 +65,34 @@ pub struct AppState {
     /// (every field is `Arc`-shared), so handlers hold an `Arc<Registry>` not the bare
     /// value. Phase 2.5 of RFC 0023.
     pub app_metrics: Arc<Registry>,
+    /// API key table for incoming-request auth — Phase 2.1 of RFC 0023. Built from
+    /// `api_keys` in the YAML plus the `API_KEY_SERVER_SECRET` env var (the operator-
+    /// provided HMAC key; the per-request path uses this to compute the expected
+    /// digest of the incoming raw key). Cheap to clone (every field is `Arc`-shared).
+    /// Rotation requires a restart — this is a long-lived server secret, not a session.
+    pub api_keys: Arc<ApiKeyTable>,
+    /// Raw 32-byte HMAC key derived from the server secret. Held separately from
+    /// [`Self::api_keys`] so the per-request middleware doesn't have to do
+    /// secret→key derivation on every call.
+    pub api_keys_secret: Vec<u8>,
 }
 
 impl AppState {
     pub fn new(initial_config: GatewayConfig) -> Result<Self> {
         let app_metrics = Arc::new(Registry::new());
+
+        // Phase 2.1: build the API key table. The server secret comes from
+        // `API_KEY_SERVER_SECRET`; an absent / empty env var disables auth (the table
+        // is empty, every request gets 401). This is the safer default for a fresh
+        // deployment — explicit opt-in rather than a bypass — and matches the
+        // RFC's intent that auth is a deployment decision, not a default-on accident.
+        let server_secret = std::env::var("API_KEY_SERVER_SECRET").unwrap_or_default();
+        let api_keys = Arc::new(ApiKeyTable::from_config(
+            &initial_config.api_keys,
+            &server_secret,
+        ));
+        let api_keys_secret = crate::auth::derive_hmac_key(&server_secret);
+
         let inner_app_state = InnerAppState::new(initial_config, app_metrics.clone())
             .context("Failed to create initial InnerAppState")?;
 
@@ -83,6 +107,8 @@ impl AppState {
             inner: Arc::new(RwLock::new(inner_app_state)),
             current_router: Arc::new(RwLock::new(Arc::new(initial_router))),
             app_metrics,
+            api_keys,
+            api_keys_secret,
         })
     }
 

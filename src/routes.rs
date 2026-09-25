@@ -1,6 +1,8 @@
+use crate::auth::auth_middleware;
 use crate::state::AppState;
 use axum::{
-    Json, Router, body::Body, extract::Request, http::StatusCode, response::Response, routing::get,
+    Json, Router, body::Body, extract::Request, http::StatusCode, middleware::from_fn_with_state,
+    response::Response, routing::get,
     routing::post,
 };
 use axum_prometheus::PrometheusMetricLayerBuilder;
@@ -57,6 +59,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/api-docs/openapi.json",
             get(|| async { Json(crate::openapi::get_openapi_spec()) }),
         )
+        // Phase 2.1 (RFC 0023): API key auth middleware. Path-scoped inside the
+        // middleware itself — `/api/v1/*` requires auth, the operator surfaces
+        // (`/health`, `/metrics`, `/api-docs/openapi.json`) bypass it.
+        .route_layer(from_fn_with_state(state.clone(), auth_middleware))
         .layer(prometheus_layer)
         .with_state(state)
         // Merged after with_state: this collapses the router to Router<()>,

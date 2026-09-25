@@ -249,4 +249,10 @@ pub struct GatewayConfig {
     pub models: Vec<ModelConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pipelines: Vec<Pipeline>,
+    /// Phase 2.1 of RFC 0023 — API keys for incoming-request auth. Each entry is
+    /// `(tenant_id, key_digest_hex, allowed_models?)` where `key_digest_hex` is
+    /// `HMAC-SHA256(server_secret, raw_key)` (the operator computes the digest out-of-band
+    /// and pastes only the hex). The raw key is never persisted anywhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub api_keys: Vec<crate::auth::ApiKeyEntry>,
 }
