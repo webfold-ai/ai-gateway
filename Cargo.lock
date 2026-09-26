@@ -1672,13 +1672,9 @@ name = "conduit"
 version = "0.1.0"
 dependencies = [
  "agent-loop",
- "axum 0.8.9",
  "chrono",
  "hashtrinity 0.1.0",
  "oxc",
- "regex",
- "reqwest 0.12.28",
- "ring",
  "rquickjs 0.11.0",
  "serde",
  "serde_json",
@@ -10820,10 +10816,10 @@ dependencies = [
 ]
 
 [[patch.unused]]
-name = "sangdb"
-version = "0.1.0"
-
-[[patch.unused]]
 name = "ruler"
 version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/ruler.git?branch=main#bb42d5e698d03cdea5f91f9a2a3e308ed7cb1673"
+
+[[patch.unused]]
+name = "sangdb"
+version = "0.1.0"
