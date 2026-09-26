@@ -156,12 +156,13 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
             // path defaults to `$AI_GATEWAY_HOOK_LOG` or the
             // conventional `/var/log/ai-gateway/hooks.jsonl`.
             PluginConfig::ToolFederation { servers } => {
-                // Hooks were speculatively wired in PR #8 but the published
-                // `conduit` rev pinned in Cargo.toml doesn't expose `hooks`
-                // yet. Drop the wiring here; the next slice pulls the
-                // hooks module through a conduit-path dep or a fresh
-                // rev pin, then re-wires tool_routes's `hooks` parameter.
-                router.nest_service("/", tool_routes(servers))
+                let actor: String = format!("ai-gateway.{}", pipeline.name);
+                let sink = match std::env::var("AI_GATEWAY_HOOK_LOG").ok() {
+                    Some(p) => HookSink::Jsonl(std::path::PathBuf::from(p)),
+                    None => HookSink::BlackHole, // TODO(ai-gateway): default to /var/log/ai-gateway/hooks.jsonl once /var/log is writable in this environment
+                };
+                let hooks = std::sync::Arc::new(HookBus::with_actor(sink, actor));
+                router.nest_service("/", tool_routes(servers, hooks))
             }
             _ => router,
         };

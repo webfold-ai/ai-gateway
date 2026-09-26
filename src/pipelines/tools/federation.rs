@@ -7,10 +7,34 @@
 //! Ported verbatim from `conduit::federation` (github.com/Ptyktos/conduit) — hand-copied, not a
 //! live dependency, same pattern as `pipelines::switchyard`. Wired into HTTP routes via
 //! `PluginConfig::ToolFederation` (see `super::super::pipeline`).
+//!
+//! ## Hooks wiring
+//!
+//! `call_federated_with_hooks` (Level 3 of the conduit hooks surface)
+//! fires `bus.fire_before(point, args)` then awaits the upstream
+//! `call_tool`, then fires `bus.fire_after(point, result_payload)`.
+//! `fire_after` runs even when the upstream returns `Err`. The five
+//! named primitives (memoryfold.add, telos.decide, switchyard.route,
+//! calamine_apeiron.lift, webfold.document.cache_hit) map to their
+//! dedicated `HookPoint` variants via `tool_to_hook_point`; everything
+//! else falls through to `HookPoint::Custom("<name>")`. The HTTP
+//! route `POST /tools/call` uses the hooks-aware variant so every
+//! federated tool call shows up in the audit log.
+//!
+//! ## One source of truth for the hook fire pattern
+//!
+//! The hook-fire / hook-after / after-payload shape lives entirely
+//! in conduit::hooks::dispatch_federated_with_hooks. This module's
+//! `call_federated_with_hooks` only does the catalog lookup and
+//! delegates to that dispatcher with its own upstream types — no
+//! duplicate copy of the hook-wiring logic. Future hook changes in
+//! conduit propagate here without a hand-port.
 
 use super::client::{McpError, McpStdioClient, McpTool};
+use conduit::hooks::{dispatch_federated_with_hooks, HookBus};
 use hashtrinity::Table;
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub enum McpConfig {
@@ -125,6 +149,34 @@ pub async fn call_federated(
     let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
     let upstream = &mut upstreams[entry.upstream_idx];
     Some(upstream.client.call_tool(&entry.tool.name, arguments).await)
+}
+
+/// Hook-aware variant of `call_federated`. Looks up `prefixed` in
+/// the catalog and delegates to
+/// `conduit::hooks::dispatch_federated_with_hooks` for the hook
+/// fire/after pattern. This function is intentionally thin — the
+/// wiring logic lives in conduit, this just bridges the
+/// ai-gateway-specific upstream types to the dispatcher.
+pub async fn call_federated_with_hooks(
+    catalog: &[CatalogEntry],
+    upstreams: &mut [Upstream],
+    prefixed: &str,
+    arguments: Value,
+    bus: &Arc<HookBus>,
+) -> Option<Result<String, McpError>> {
+    let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
+    let upstream = &mut upstreams[entry.upstream_idx];
+    let tool_name = entry.tool.name.clone();
+    let result = dispatch_federated_with_hooks(
+        bus,
+        prefixed,
+        arguments,
+        move |args| async move {
+            upstream.client.call_tool(&tool_name, args).await.map_err(|e| e.to_string())
+        },
+    )
+    .await?;
+    Some(result.map_err(McpError::from))
 }
 
 #[cfg(test)]
