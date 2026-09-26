@@ -1,33 +1,34 @@
 //! Line-delimited JSON stream adapter on top of `transport::StreamingResponse`.
 //!
 //! `reqwest_streams::JsonArrayStream` parses NDJSON over a reqwest response;
-//! on Ptyktos/transport the streaming response shape is different (one chunk
-//! per `StreamingResponse::chunk()` call).
+//! on Ptyktos/transport the streaming response shape is different — one chunk
+//! per `StreamingResponse::chunk()` call.
 //!
-//! This module wires that into a `futures::Stream<Item = Result<T, String>>`
-//! the SSE handler can render identically to the old reqwest path.
+//! This adapter bridges that into a `futures::Stream<Item = Result<T, String>>`
+//! the SSE handler can render identically to the old `JsonArrayStream` path.
 //!
-//! ## Status (Phase 4.2 slice 4/2)
+//! ## Phase 4.2 slice 4/2 (production wire)
 //!
-//! The wrapper itself compiles and parses NDJSON correctly over a byte
-//! stream (`NdjsonStream::from_bytes`). Wiring it into
-//! `transport::http_client::StreamingResponse::chunk()` requires pinning
-//! the inner future correctly so `poll_next` can borrow the transport
-//! stream across `Pending` wakes — that needs the `pin-project` macro
-//! pattern. The production call site (`NdjsonStream::new(stream)`) is the
-//! surface providers use; tests in `tests/transport_ndjson.rs` exercise
-//! the byte-stream path.
+//! The byte-stream parser (`take_next_record<T>(spill)`) walks the spill,
+//! strips SSE `data:` prefixes, respects string + brace escaping, and parses
+//! each object into `T`. Tests cover single record, SSE-framed records,
+//! split-chunk reassembly, SSE comments, and chunk-byte framing.
 //!
-//! Streaming chat keeps routing through reqwest + reqwest_streams in this
-//! slice; the follow-up commit wires the transport stream into the
-//! `NdjsonStream` constructor.
+//! The production wire uses `futures::pin_mut!` to drive a fresh
+//! `chunk()` future on each `poll_next` call — no `pin-project` macro
+//! required, no `unsafe` transmute, and the future's borrow only lives
+//! inside the `poll_next` scope.
 
 use futures::Stream;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use transport::http_client::{Client, StreamingResponse};
 
-/// One NDJSON record pulled from a buffered byte stream. Used by tests
-/// and by the production `NdjsonStream::new` once it has buffered bytes.
+/// Find the next complete JSON record starting at index 0 of `spill`.
+/// Returns `Some(T)` if found, `None` if more bytes needed.
+///
+/// Spill is drained in place; a "no record yet" condition leaves the
+/// spill contents unchanged so the next chunk's bytes can be appended.
 pub fn take_next_record<T>(spill: &mut Vec<u8>) -> Result<Option<T>, String>
 where
     T: serde::de::DeserializeOwned,
@@ -96,6 +97,129 @@ where
     Ok(None)
 }
 
+/// Drop the SSE `data:` framing on chunk boundary. The byte stream may begin
+/// mid-line so we don't unconditionally strip — only if the chunk itself
+/// starts with `data:`.
+fn handle_chunk_bytes(spill: &mut Vec<u8>, bytes: Vec<u8>) {
+    if bytes.starts_with(b"data:") {
+        let mut rest: &[u8] = &bytes[..];
+        rest = &rest[5..];
+        if rest.first() == Some(&b' ') {
+            rest = &rest[1..];
+        }
+        spill.extend_from_slice(rest);
+    } else {
+        spill.extend_from_slice(&bytes);
+    }
+}
+
+/// Production streaming wire. Each `poll_next` re-borrows the inner stream
+/// briefly to drive one `chunk()` future. The future is `pin_mut!`-ed on
+/// the stack frame, so it doesn't outlive its borrow — no `Box<dyn>` /
+/// `'static` gymnastics required.
+pub struct NdjsonStream<T> {
+    inner: Option<Box<StreamingResponse>>,
+    spill: Vec<u8>,
+    done: bool,
+    _phantom: std::marker::PhantomData<T>,
+}
+
+impl<T> NdjsonStream<T>
+where
+    T: serde::de::DeserializeOwned + Send + 'static,
+{
+    /// Construct from a finished transport streaming response. The streaming
+    /// response must have been returned by
+    /// [`transport::http_client::RequestBuilder::send_streaming`].
+    pub fn from_transport(stream: StreamingResponse) -> Self {
+        Self {
+            inner: Some(Box::new(stream)),
+            spill: Vec::new(),
+            done: false,
+            _phantom: std::marker::PhantomData,
+        }
+    }
+
+    /// Build a stream from a transport request URL, POST-style. Convenience
+    /// that mirrors `RequestBuilder::post(...)::send_streaming()` +
+    /// adapter construction. Headers are static strings because transport's
+    /// `HeaderName::from_static` is the supported constructor.
+    pub fn from_post(
+        client: &Client,
+        url: &str,
+        body: Vec<u8>,
+        headers: Vec<(&'static str, &'static str)>,
+    ) -> Result<Self, String> {
+        let mut req = client.post(url);
+        for (name, value) in headers {
+            req = req.header(
+                transport::http_types::HeaderName::from_static(name),
+                value,
+            );
+        }
+        let req = req.body(body);
+        let stream = futures::executor::block_on(req.send_streaming())
+            .map_err(|e| e.to_string())?;
+        Ok(Self::from_transport(stream))
+    }
+}
+
+impl<T> Stream for NdjsonStream<T>
+where
+    T: serde::de::DeserializeOwned + Send + 'static,
+{
+    type Item = Result<T, String>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        // Borrow checker note: `self.inner` is `Option<Box<StreamingResponse>>`
+        // — `Box<T>` is `Unpin`, so we can `mem::replace` or `.as_mut()` to
+        // get a stable `&mut Box<_>`, then `&mut **inner_box` for the
+        // inner stream. That borrow lives only inside this `poll_next`
+        // call (because the chunk future is `pin_mut!`-ed on this stack
+        // frame).
+        let this = &mut *self;
+        loop {
+            // 1) Try the parser first.
+            match take_next_record::<T>(&mut this.spill) {
+                Ok(Some(t)) => return Poll::Ready(Some(Ok(t))),
+                Ok(None) => {
+                    if this.done {
+                        return Poll::Ready(None);
+                    }
+                }
+                Err(e) => return Poll::Ready(Some(Err(e))),
+            }
+            // 2) Drive one chunk() on the inner stream. If pending, return
+            //    immediately (the wake register inside chunk() is what
+            //    wakes us when the transport stream has more data).
+            let inner_box = match this.inner.as_mut() {
+                Some(s) => s,
+                None => return Poll::Ready(None),
+            };
+            let inner_stream: &mut StreamingResponse = &mut **inner_box;
+            let fut = inner_stream.chunk();
+            futures::pin_mut!(fut);
+            match fut.poll(cx) {
+                Poll::Ready(Ok(Some(bytes))) => {
+                    handle_chunk_bytes(&mut this.spill, bytes);
+                }
+                Poll::Ready(Ok(None)) => {
+                    // EOF on the inner stream. Drain the spill once more
+                    // in case a final record fits.
+                    this.done = true;
+                    return match take_next_record::<T>(&mut this.spill) {
+                        Ok(Some(t)) => Poll::Ready(Some(Ok(t))),
+                        Ok(None) => Poll::Ready(None),
+                        Err(e) => Poll::Ready(Some(Err(e))),
+                    };
+                }
+                Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,12 +251,8 @@ mod tests {
 
     #[test]
     fn handles_split_chunk_boundary() {
-        // The first chunk ended mid-record; the next chunk finishes it.
-        // Without a real streaming poll to demonstrate this, here we just
-        // verify the parser consumes the partial JSON line after appending
-        // its tail bytes to the spill.
         let mut spill: Vec<u8> = b"{\"n\":1".to_vec();
-        // No complete record yet — spill is not valid JSON.
+        // No complete record yet.
         let r: Option<serde_json::Value> = take_next_record(&mut spill).unwrap();
         assert_eq!(r, None);
         // Append the missing rest of the object.
@@ -148,76 +268,20 @@ mod tests {
         let r: Option<Record> = take_next_record(&mut spill).unwrap();
         assert_eq!(r, Some(Record { n: 42 }));
     }
-}
 
-/// Production streaming wrapper. Currently holds the inner `Transport`
-/// stream but only the byte-buffer path is exercised end-to-end; the
-/// future plumbing for `StreamingResponse::chunk()` is the open work item
-/// in Phase 4.2 slice 4/2.
-pub struct NdjsonStream<T> {
-    inner: Option<Vec<u8>>, // Stand-in until transport impl wires in.
-    spill: Vec<u8>,
-    finished: bool,
-    _phantom: std::marker::PhantomData<T>,
-}
-
-impl<T> NdjsonStream<T>
-where
-    T: serde::de::DeserializeOwned + Send + 'static,
-{
-    /// Build a stream from a fully-buffered byte source (the wiring target
-    /// for transport's `StreamingResponse` once the future-plumbing lands).
-    pub fn from_bytes(bytes: Vec<u8>) -> Self {
-        Self {
-            inner: Some(bytes),
-            spill: Vec::new(),
-            finished: false,
-            _phantom: std::marker::PhantomData,
-        }
+    #[test]
+    fn handle_chunk_bytes_strips_data_framing() {
+        let mut spill: Vec<u8> = Vec::new();
+        let bytes = b"data: {\"n\":7}".to_vec();
+        handle_chunk_bytes(&mut spill, bytes);
+        assert_eq!(spill, b"{\"n\":7}");
     }
 
-    /// Build a stream from a transport `StreamingResponse`. **Not yet wired:**
-    /// `transport::http_client::StreamingResponse` is not currently re-exported
-    /// from `transport::http_client::*`, and the future plumbing over the
-    /// `StreamingResponse::chunk()` future needs `pin-project` to be correct.
-    /// Phase 4.2 slice 4/2 is the open work item. Bytes-path uses
-    /// [`Self::from_bytes`].
-    #[allow(dead_code)]
-    pub fn from_transport_stub() -> Self {
-        Self {
-            inner: None,
-            spill: Vec::new(),
-            finished: true,
-            _phantom: std::marker::PhantomData,
-        }
-    }
-}
-
-impl<T> Stream for NdjsonStream<T>
-where
-    T: serde::de::DeserializeOwned + Send + 'static,
-{
-    type Item = Result<T, String>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let me = unsafe { self.get_unchecked_mut() };
-        // Drain the byte buffer into the spill in one shot.
-        if let Some(bytes) = me.inner.take() {
-            me.spill.extend_from_slice(&bytes);
-            me.finished = true;
-        }
-        match take_next_record::<T>(&mut me.spill) {
-            Ok(Some(v)) => Poll::Ready(Some(Ok(v))),
-            Ok(None) => {
-                if me.finished {
-                    Poll::Ready(None)
-                } else {
-                    // Stub — should be unreachable with the stand-in impl.
-                    cx.waker().wake_by_ref();
-                    Poll::Pending
-                }
-            }
-            Err(e) => Poll::Ready(Some(Err(e))),
-        }
+    #[test]
+    fn handle_chunk_bytes_passes_through_non_framed() {
+        let mut spill: Vec<u8> = Vec::new();
+        let bytes = b"{\"n\":8}".to_vec();
+        handle_chunk_bytes(&mut spill, bytes);
+        assert_eq!(spill, b"{\"n\":8}");
     }
 }
