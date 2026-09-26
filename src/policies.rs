@@ -97,7 +97,7 @@ impl SigmaRuleSet {
     /// Load a single rule from a YAML source. Returns `None` if the source
     /// doesn't parse (`parse_sigma_rule` is best-effort, like the rest of
     /// sangsec's offline Sigma support).
-    pub fn load(&mut self, yaml: &str) -> Option<&str> {
+    pub fn load(&mut self, yaml: &str) -> Option<String> {
         let rule = parse_sigma_rule(yaml)?;
         let name = rule.name.clone();
         self.rules.push(rule);
