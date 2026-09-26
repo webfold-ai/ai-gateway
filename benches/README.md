@@ -44,7 +44,7 @@ docker compose -f ../docker-compose.gateway-bench.yml down
 Included: ai-gateway, litellm, bifrost, portkey-ai/gateway (all OpenAI-compatible, self-hostable,
 single- or near-single-container).
 
-Deliberately excluded — see `/home/ctown/.claude/plans/pure-kindling-ocean.md` for the reasoning:
+Deliberately excluded:
 - `agentgateway` — wrong tool category (MCP tool-federation proxy, not a chat-completions gateway)
 - `llmgateway`, Tyk AI Gateway — deferred, open setup unknowns (llmgateway's caching support is
   unverified; Tyk needs a non-default AI-specific compose profile)

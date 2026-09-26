@@ -1,0 +1,68 @@
+# Real cross-gateway LLM benchmark stack: litellm + bifrost + portkey-ai/gateway,
+# all pointed at one shared mock upstream instead of a real provider --
+# isolates gateway overhead from real-provider network variance, no API keys,
+# no cost. Run from this directory (ai-gateway/):
+#
+#   docker compose -f docker-compose.gateway-bench.yml up -d --build
+#   CONFIG_FILE_PATH=benches/fixtures/bench-config.yaml PORT=3100 cargo run --release --bin hub &
+#   cargo bench --bench ttft   # and cache_hit / fault_injection
+#   docker compose -f docker-compose.gateway-bench.yml down
+#
+# ai-gateway itself runs natively (cargo run), NOT dockerized here: its own
+# Dockerfile needs a private-git-deps SSH-agent forward + a local `kleis`
+# build-context (see Dockerfile) that isn't available in every environment
+# this stack might run in. It already compiles natively on any machine with
+# the repo's git deps cloned, so that's the lower-friction path.
+#
+# This is a SEPARATE stack from ../docker-compose.ai-gateway.yml (the real
+# MiniMax/Moonshot/Zhipu deployment for Rakazo) -- different ports, no
+# real API keys, safe to run alongside or independently of that stack.
+
+services:
+  mock-upstream:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes:
+      - ./benches/fixtures/mock_upstream.py:/app/mock_upstream.py:ro
+    environment:
+      MOCK_LATENCY_MS: "20"
+      MOCK_FAULT_RATE: "0.0" # overridden to e.g. "0.3" for the fault_injection bench run
+      MOCK_PORT: "9000"
+    command: ["python3", "mock_upstream.py"]
+    ports:
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    volumes:
+      - ./benches/fixtures/litellm-config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      mock-upstream:
+        condition: service_healthy
+
+  bifrost:
+    image: maximhq/bifrost:latest
+    volumes:
+      - ./benches/fixtures/bifrost-config.json:/app/data/config.json:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      mock-upstream:
+        condition: service_healthy
+
+  portkey-gateway:
+    build:
+      context: https://github.com/Portkey-AI/gateway.git
+    ports:
+      - "127.0.0.1:8787:8787"
+    depends_on:
+      mock-upstream:
+        condition: service_healthy
