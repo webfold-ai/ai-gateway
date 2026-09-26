@@ -65,10 +65,12 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route_layer(from_fn_with_state(state.clone(), auth_middleware))
         .layer(prometheus_layer)
         .with_state(state)
-        // Merged after with_state: this collapses the router to Router<()>,
-        // which is what artifact_routes::router() already is (it needs no
-        // AppState) — merging any earlier fails to unify the state type.
-        .merge(crate::artifact_routes::router())
+        // artifact_routes merge TEMPORARILY disabled: it depends on
+        // conduit::artifact, which conduit itself has disabled upstream
+        // (conduit/src/lib.rs) because it pulls in `bedrock`, currently
+        // broken by unrelated sangdb API drift. Restore both together once
+        // that's fixed -- see conduit/src/lib.rs for the tracking comment.
+        // .merge(crate::artifact_routes::router())
 }
 
 /// A service that dynamically forwards requests to the current pipeline router

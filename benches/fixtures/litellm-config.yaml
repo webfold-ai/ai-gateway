@@ -1,0 +1,14 @@
+# Minimal LiteLLM proxy config routing the benchmark's single model through
+# the shared mock upstream (benches/fixtures/mock_upstream.py) via the
+# openai-compatible custom api_base override -- no real provider key needed.
+model_list:
+  - model_name: mock-model
+    litellm_params:
+      model: openai/mock-model
+      api_base: http://mock-upstream:9000/v1
+      api_key: mock-key
+
+litellm_settings:
+  cache: true
+  cache_params:
+    type: local

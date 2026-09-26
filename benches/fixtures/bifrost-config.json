@@ -1,0 +1,17 @@
+{
+  "providers": {
+    "openai": {
+      "keys": [
+        {
+          "name": "mock-key",
+          "value": "sk-dummy-key-for-local-testing",
+          "models": ["mock-model"],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "base_url": "http://mock-upstream:9000/v1"
+      }
+    }
+  }
+}

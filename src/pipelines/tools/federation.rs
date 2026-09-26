@@ -176,7 +176,7 @@ pub async fn call_federated_with_hooks(
         },
     )
     .await?;
-    Some(result.map_err(McpError::from))
+    Some(result.map_err(McpError::Rpc))
 }
 
 #[cfg(test)]

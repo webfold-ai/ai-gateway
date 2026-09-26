@@ -1,0 +1,24 @@
+# YAML-mode config for the gateway-bench docker-compose stack.
+# Routes the single "mock-model" through the shared mock upstream fixture
+# (benches/fixtures/mock_upstream.py) instead of any real provider -- no API
+# keys needed, isolates gateway overhead from real-provider network variance.
+general:
+  trace_content_enabled: false
+providers:
+  - key: mock-openai
+    type: openai
+    api_key: "mock-key"
+    base_url: "http://mock-upstream:9000/v1"
+
+models:
+  - key: mock-model
+    type: mock-model
+    provider: mock-openai
+
+pipelines:
+  - name: default
+    type: chat
+    plugins:
+      - model-router:
+          models:
+            - mock-model

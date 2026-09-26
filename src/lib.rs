@@ -1,5 +1,8 @@
 pub mod ai_models;
-pub mod artifact_routes;
+// TEMPORARILY disabled: depends on conduit::artifact, which conduit itself
+// has disabled upstream (conduit/src/lib.rs) pending a `bedrock` sangdb-API-
+// drift fix unrelated to this crate. Restore both together.
+// pub mod artifact_routes;
 pub mod auth;
 pub mod config;
 pub(crate) mod dialkey_publish;
