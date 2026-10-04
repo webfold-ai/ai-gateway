@@ -172,19 +172,27 @@ conduit = { path = "../conduit" }
 # a [patch] whose replacement is just another reference to that same URL ("patches must
 # point to different sources"). A local path is a genuinely different source kind, so it
 # sidesteps that check and actually collapses both edges into one compiled package.
-# .vendor/hashtrinity is a disposable, gitignored, shallow checkout pinned at the exact
-# same commit declared above -- regenerate with:
-#   git clone --depth 1 --branch main https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git .vendor/hashtrinity
-#
-# `.vendor/modelfold`'s patch was removed 2026-09-21 along with this crate's direct
-# modelfold dependency (see the `guardfold` entry above) -- ai-gateway's own modelfold
-# edge is gone, and `tim`'s own transitive modelfold edge was never covered by this patch
-# anyway (different Cargo source).
+# Pointed at the canonical local checkout (~/projects/hashtrinity), NOT a vendored
+# clone. This previously pointed at `./.vendor/hashtrinity` -- a disposable, gitignored
+# shallow checkout that had to be re-cloned by hand whenever the git dep moved. A path
+# dep to the real crate is a genuinely different source kind, so it satisfies cargo's
+# "patches must point to different sources" rule without anyone maintaining a copy.
 [patch."https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git"]
-# The vendor checkout's repo root is a workspace virtual manifest; the actual
-# `hashtrinity` package (and hashtrinity_derive) live in the nested `hashtrinity/` dir.
-hashtrinity = { path = "./.vendor/hashtrinity/hashtrinity" }
-hashtrinity_derive = { path = "./.vendor/hashtrinity/hashtrinity/hashtrinity_derive" }
+# CORRECTION 2026-10-05: both targets below carried an extra `hashtrinity` segment and neither
+# resolved — the build failed with `unable to update /home/ctown/projects/hashtrinity/hashtrinity`.
+# `~/projects/hashtrinity` is a workspace *whose root manifest is also a package*:
+#   [workspace] members = ["hashtrinity_derive", "hashtrinity_codegen"]
+#   [package]   name    = "hashtrinity"
+# So the `hashtrinity` package is the repo root and `hashtrinity_derive` sits beside it. The
+# `hashtrinity/` subdirectory exists but holds only `src/words/` — no manifest; it is a leftover
+# of the extraction, not a crate. Verified: `ls hashtrinity/hashtrinity_derive` -> no such dir,
+# `ls hashtrinity_derive/Cargo.toml` -> present.
+#
+# The *reason* for a path dep above is unchanged and still correct: it is what makes this a
+# different source kind so cargo's "patches must point to different sources" rule is satisfied
+# while collapsing the duplicate hashtrinity. Only the two paths were wrong.
+hashtrinity = { path = "../hashtrinity" }
+hashtrinity_derive = { path = "../hashtrinity/hashtrinity_derive" }
 
 [lib]
 name = "hub_lib"
