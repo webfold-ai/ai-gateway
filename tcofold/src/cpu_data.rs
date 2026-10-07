@@ -36,7 +36,11 @@ pub struct CpuFact {
 /// no regex crate (this is fold). Returns default+None on a miss so a failed parse
 /// degrades to "no fact" rather than an error the caller must handle everywhere.
 pub fn parse_cpu_page(markdown: &str, source_url: &str, fetched_on: &str) -> Option<CpuFact> {
-    let mut f = CpuFact { source_url: source_url.to_string(), fetched_on: fetched_on.to_string(), ..Default::default() };
+    let mut f = CpuFact {
+        source_url: source_url.to_string(),
+        fetched_on: fetched_on.to_string(),
+        ..Default::default()
+    };
 
     // CPU title: "# Intel Xeon Silver 4114 @ 2.20GHz"
     if let Some(h) = markdown.lines().find(|l| l.starts_with("# ")) {
@@ -52,14 +56,25 @@ pub fn parse_cpu_page(markdown: &str, source_url: &str, fetched_on: &str) -> Opt
             f.cores = cores_digits.parse().unwrap_or(0);
             if let Some(th) = rest.find("Threads:**") {
                 let after = &rest[th + "Threads:**".len()..];
-                let th_digits: String = after.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
+                let th_digits: String = after
+                    .trim_start()
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
                 f.threads = th_digits.parse().unwrap_or(0);
             }
         } else if let Some(rest) = l.strip_prefix("**Typical TDP:** ") {
-            f.tdp_w = rest.split_whitespace().find_map(|w| w.parse::<f64>().ok()).unwrap_or(0.0);
+            f.tdp_w = rest
+                .split_whitespace()
+                .find_map(|w| w.parse::<f64>().ok())
+                .unwrap_or(0.0);
         } else if let Some(rest) = l.strip_prefix("**CPU First Seen on Charts:** ") {
             f.first_seen = rest.trim().to_string();
-            f.first_seen_year = rest.split_whitespace().filter_map(|w| w.parse::<u16>().ok()).next().unwrap_or(0);
+            f.first_seen_year = rest
+                .split_whitespace()
+                .filter_map(|w| w.parse::<u16>().ok())
+                .next()
+                .unwrap_or(0);
         } else if let Some(rest) = l.strip_prefix("**CPUmark/$Price:** ") {
             f.cpu_mark_per_dollar = rest.parse().unwrap_or(0.0);
         } else if l.contains("**Last Price Change:**") {
@@ -72,12 +87,22 @@ pub fn parse_cpu_page(markdown: &str, source_url: &str, fetched_on: &str) -> Opt
 
     // ratings: the lines "Multithread Rating" / "<N>" and "Single Thread Rating" / "<N>",
     // with empty lines between (real layout, measured 2026-08-30).
-    let nonempty: Vec<&str> = markdown.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let nonempty: Vec<&str> = markdown
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
     for (i, w) in nonempty.windows(2).enumerate() {
         if w[0] == "Multithread Rating" && f.multithread_mark == 0.0 {
-            f.multithread_mark = w[1].split_whitespace().find_map(|x| x.parse().ok()).unwrap_or(0.0);
+            f.multithread_mark = w[1]
+                .split_whitespace()
+                .find_map(|x| x.parse().ok())
+                .unwrap_or(0.0);
         } else if w[0] == "Single Thread Rating" && f.single_thread_mark == 0.0 {
-            f.single_thread_mark = w[1].split_whitespace().find_map(|x| x.parse().ok()).unwrap_or(0.0);
+            f.single_thread_mark = w[1]
+                .split_whitespace()
+                .find_map(|x| x.parse().ok())
+                .unwrap_or(0.0);
         }
     }
 
@@ -140,6 +165,10 @@ pub fn model_search_term(model: &str) -> String {
     }
     out.push_str(m);
     // ensure "v4" etc is lowercase (cpubenchmark slugs use lowercase v)
-    let out = if lower.contains('v') { out.to_ascii_lowercase() } else { out };
+    let out = if lower.contains('v') {
+        out.to_ascii_lowercase()
+    } else {
+        out
+    };
     out
 }

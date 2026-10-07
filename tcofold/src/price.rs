@@ -56,11 +56,7 @@ impl PriceHistory {
         if self.series.is_empty() {
             return 0.0;
         }
-        let last_day = self
-            .series
-            .last()
-            .and_then(|d| day_of(&d.0))
-            .unwrap_or(0.0);
+        let last_day = self.series.last().and_then(|d| day_of(&d.0)).unwrap_or(0.0);
         let mut weighted: Vec<(f64, f64)> = self
             .series
             .iter()
@@ -118,7 +114,10 @@ pub fn price_history(path: &Path) -> Vec<PriceHistory> {
 
 /// Find items whose latest price dropped vs first-observed — a PriceGhost-style drop alert.
 pub fn dropped_items(path: &Path) -> Vec<PriceHistory> {
-    price_history(path).into_iter().filter(|h| h.dropped()).collect()
+    price_history(path)
+        .into_iter()
+        .filter(|h| h.dropped())
+        .collect()
 }
 
 /// `YYYY-MM-DD` → day count since epoch (rough, fine for recency deltas).
@@ -149,7 +148,11 @@ pub fn sell_through(sold: u32, active: u32) -> f64 {
 /// reputation (higher ⇒ faster), category demand (0.5 low / 1 / 2 high).
 pub fn lambda(discount_frac: f64, seller_reputation: f64, demand: f64) -> f64 {
     let base = 0.01; // ~100-day median at zero discount
-    let disc = if discount_frac > 0.0 { 1.0 + discount_frac.clamp(0.0, 2.0) } else { 1.0 };
+    let disc = if discount_frac > 0.0 {
+        1.0 + discount_frac.clamp(0.0, 2.0)
+    } else {
+        1.0
+    };
     let seller = 0.5 + (seller_reputation / 100.0).clamp(0.0, 1.0);
     base * disc * seller * demand.max(0.5)
 }
@@ -161,7 +164,11 @@ pub fn p_sold_within(lambda: f64, t_days: f64) -> f64 {
 
 /// Expected days-to-sell for an exponential with rate λ: E[T] = 1/λ.
 pub fn expected_days(lambda: f64) -> f64 {
-    if lambda <= 0.0 { f64::INFINITY } else { 1.0 / lambda }
+    if lambda <= 0.0 {
+        f64::INFINITY
+    } else {
+        1.0 / lambda
+    }
 }
 
 /// Effective resale after discounting slow movers (the user's R_effective = R_net·e^{−r·E[T]}).
@@ -187,12 +194,19 @@ pub fn valuation_fingerprint(params: &[f64]) -> u64 {
 #[test]
 fn sell_through_and_survival_example() {
     // user's framing: 900-in-180-days vs 780-in-2-weeks
-    let slow = PriceHistory { item_id: "a".into(), title: String::new(), series: vec![("2026-08-30".into(), 900.0)] };
+    let slow = PriceHistory {
+        item_id: "a".into(),
+        title: String::new(),
+        series: vec![("2026-08-30".into(), 900.0)],
+    };
     assert_eq!(slow.first(), 900.0);
     // 900 with λ=0.003 (≈333 days, very slow) vs 780 with λ=0.05 (20 days, liquid) at r=0.35
     let r_slow = effective_resale(900.0, expected_days(0.003), 0.35);
     let r_fast = effective_resale(780.0, expected_days(0.05), 0.35);
-    assert!(r_fast > r_slow, "780-in-2wk must beat 900-in-333d effective resale: {r_fast:.0} vs {r_slow:.0}");
+    assert!(
+        r_fast > r_slow,
+        "780-in-2wk must beat 900-in-333d effective resale: {r_fast:.0} vs {r_slow:.0}"
+    );
     // sell-through sanity
     assert!((sell_through(30, 10) - 0.75).abs() < 1e-9);
     // p(old within 60d) high for a fast λ
@@ -208,13 +222,28 @@ mod tests {
         let mut page = String::new();
         // two dates for the same item — appended in older-first order
         let o1 = Observation {
-            date: "2026-08-28".into(), category: "mini-pc-sff".into(), query: "ms-01".into(),
-            item_id: "100".into(), price_aud: 900.0, delivery_aud: 0.0, condition: String::new(),
-            title: "MS-01".into(), image_url: String::new(), purchase_type: String::new(),
-            watchers: 0, seller: String::new(), seller_score: 0.0, source_channel: String::new(),
-            valuation_version: String::new(), evidence_snapshot: String::new(),
+            date: "2026-08-28".into(),
+            category: "mini-pc-sff".into(),
+            query: "ms-01".into(),
+            item_id: "100".into(),
+            price_aud: 900.0,
+            delivery_aud: 0.0,
+            condition: String::new(),
+            title: "MS-01".into(),
+            image_url: String::new(),
+            purchase_type: String::new(),
+            watchers: 0,
+            seller: String::new(),
+            seller_score: 0.0,
+            source_channel: String::new(),
+            valuation_version: String::new(),
+            evidence_snapshot: String::new(),
         };
-        let o2 = Observation { date: "2026-08-30".into(), price_aud: 850.0, ..o1.clone() };
+        let o2 = Observation {
+            date: "2026-08-30".into(),
+            price_aud: 850.0,
+            ..o1.clone()
+        };
         page.push_str(&crate::needs::obs_to_line(&o1));
         page.push('\n');
         page.push_str(&crate::needs::obs_to_line(&o2));

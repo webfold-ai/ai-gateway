@@ -28,9 +28,14 @@ impl Exposure {
         let f = family.to_ascii_lowercase();
         if f.contains("r740") || f.contains("r750") || f.contains("dl380") || f.contains("x99") {
             "enterprise-rack"
-        } else if f.contains("mini") || f.contains("ms-0") || f.contains("nuc") || f.contains("sff") {
+        } else if f.contains("mini") || f.contains("ms-0") || f.contains("nuc") || f.contains("sff")
+        {
             "mini-sff"
-        } else if f.contains("optiplex") || f.contains("elitedesk") || f.contains("thinkcentre") || f.contains("precision") {
+        } else if f.contains("optiplex")
+            || f.contains("elitedesk")
+            || f.contains("thinkcentre")
+            || f.contains("precision")
+        {
             "converted-desktop"
         } else if f.contains("connectx") || f.contains("82599") || f.contains("x710") {
             "nic"
@@ -41,7 +46,10 @@ impl Exposure {
 
     /// Per-class count of the candidates (type erasure: recompute from the class label).
     pub fn class_count(candidates: &[&str], cls: &str) -> usize {
-        candidates.iter().filter(|c| Self::class_of(c) == cls).count()
+        candidates
+            .iter()
+            .filter(|c| Self::class_of(c) == cls)
+            .count()
     }
 }
 
@@ -69,7 +77,10 @@ mod tests {
 
     #[test]
     fn five_similar_servers_capped() {
-        let caps = Exposure { cap_per_family: 2, cap_per_class: 2 };
+        let caps = Exposure {
+            cap_per_family: 2,
+            cap_per_class: 2,
+        };
         let cands = ["R740-A", "R740-B", "R740-C", "R740-D", "R740-E"]; // five same family
         let kept = within_caps(&cands, &caps);
         assert_eq!(kept.len(), 2, "only 2 of five R740s should survive");
@@ -79,19 +90,32 @@ mod tests {
 
     #[test]
     fn class_spread_allowed() {
-        let caps = Exposure { cap_per_family: 2, cap_per_class: 1 };
+        let caps = Exposure {
+            cap_per_family: 2,
+            cap_per_class: 1,
+        };
         // one per class; R740-A and X99-B are the SAME class so only the first passes
         let cands = ["R740-A", "X99-B", "MS-01-C", "Optiplex-D", "ConnectX-3-E"];
         let kept = within_caps(&cands, &caps);
-        assert_eq!(kept.len(), 4, "one per distinct class (enterprise-rack / mini-sff / desktop / nic)");
+        assert_eq!(
+            kept.len(),
+            4,
+            "one per distinct class (enterprise-rack / mini-sff / desktop / nic)"
+        );
         assert_eq!(kept[0], "R740-A");
-        assert!(!kept.contains(&"X99-B"), "X99-B shares enterprise-rack with R740-A and must be capped");
+        assert!(
+            !kept.contains(&"X99-B"),
+            "X99-B shares enterprise-rack with R740-A and must be capped"
+        );
         assert!(kept.contains(&"MS-01-C"));
     }
 
     #[test]
     fn family_count_matches() {
-        let e = Exposure { cap_per_family: 2, cap_per_class: 3 };
+        let e = Exposure {
+            cap_per_family: 2,
+            cap_per_class: 3,
+        };
         assert_eq!(e.family_count(&["R740", "R740", "R750"], "R740"), 2);
         assert!(e.blocked(&["R740", "R740"], "R740"));
     }

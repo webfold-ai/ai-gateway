@@ -19,12 +19,12 @@ use crate::needs::Observation;
 /// Channel tier — the user's "do not treat all refurbished as equal" classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
-    Refurbisher,   // tested, 3-12mo warranty, medium-high price
-    Auction,       // gov/corp liquidation, low price, minimal testing, no warranty
-    Itad,          // private asset-disposition lots, lowest, variable, high risk
-    PartsDealer,   // working pulls, medium price, varies
-    Private,       // Gumtree/FB private sale — title-only protections
-    Retailer,      // new / fully refurb, strongest warranty, highest price
+    Refurbisher, // tested, 3-12mo warranty, medium-high price
+    Auction,     // gov/corp liquidation, low price, minimal testing, no warranty
+    Itad,        // private asset-disposition lots, lowest, variable, high risk
+    PartsDealer, // working pulls, medium price, varies
+    Private,     // Gumtree/FB private sale — title-only protections
+    Retailer,    // new / fully refurb, strongest warranty, highest price
 }
 
 impl SourceKind {
@@ -76,7 +76,7 @@ pub struct AuctionTerms {
     pub warranty: bool,
     pub inspection_available: bool,
     pub delivery_available: bool,
-    pub freelance: bool,       // freight / collection required
+    pub freelance: bool, // freight / collection required
 }
 
 impl AuctionTerms {
@@ -84,21 +84,34 @@ impl AuctionTerms {
     /// C_auction = hammer + premium + GST_adj + freight + collection + repair_allowance
     pub fn all_in(&self, hammer: f64, freight: f64, collection: f64, repair_allowance: f64) -> f64 {
         let premium = hammer * self.buyer_premium_rate;
-        let gst = if self.gst_included || self.freelance { 0.0 } else { (hammer + premium) * 0.10 };
+        let gst = if self.gst_included || self.freelance {
+            0.0
+        } else {
+            (hammer + premium) * 0.10
+        };
         hammer + premium + gst + freight + collection + repair_allowance
     }
 
     /// Max hammer before bidding with expected net resale R, fixed costs F, target profit Π.
     /// H_max = (R − C_freight − C_parts − C_testing − C_risk − Π) / (1 + b)
-    pub fn max_hammer(&self, r_expected: f64, freight: f64, parts: f64, testing: f64, risk: f64, profit_target: f64) -> f64 {
-        (r_expected - freight - parts - testing - risk - profit_target) / (1.0 + self.buyer_premium_rate)
+    pub fn max_hammer(
+        &self,
+        r_expected: f64,
+        freight: f64,
+        parts: f64,
+        testing: f64,
+        risk: f64,
+        profit_target: f64,
+    ) -> f64 {
+        (r_expected - freight - parts - testing - risk - profit_target)
+            / (1.0 + self.buyer_premium_rate)
     }
 }
 
 /// Warranty value and risk-adjusted cost (INTENT: V_warranty, C_risk-adjusted).
 #[derive(Debug, Clone, Default)]
 pub struct RiskModel {
-    pub failure_prob: f64,      // Pr(failure) over ownership
+    pub failure_prob: f64, // Pr(failure) over ownership
     pub rep_freight: f64,
     pub replace_cost: f64,
     pub downtime_cost: f64,
@@ -111,7 +124,12 @@ impl RiskModel {
 
     /// C_risk-adjusted = C_all-in + C_failure_risk − V_warranty
     pub fn risk_adjusted(&self, all_in: f64, warranty_present: bool) -> f64 {
-        all_in + self.failure_prob * self.replace_cost - if warranty_present { self.warranty_value() } else { 0.0 }
+        all_in + self.failure_prob * self.replace_cost
+            - if warranty_present {
+                self.warranty_value()
+            } else {
+                0.0
+            }
     }
 }
 
@@ -150,7 +168,11 @@ pub fn channel_of(obs: &Observation) -> SourceKind {
     // the needs file can carry a `channel=` query prefix; the sweep sets obs.query to it.
     SourceKind::from_str(&s).unwrap_or_else(|| {
         // fallback: infer from known domain substrings in the ledger contexts
-        if s.contains("grays") || s.contains("pickles") || s.contains("allbids") || s.contains("slattery") {
+        if s.contains("grays")
+            || s.contains("pickles")
+            || s.contains("allbids")
+            || s.contains("slattery")
+        {
             SourceKind::Auction
         } else if s.contains("itad") || s.contains("buyback") || s.contains("cycle") {
             SourceKind::Itad
@@ -173,14 +195,21 @@ mod tests {
     #[test]
     fn max_hammer_example_matches_user() {
         // R=1200, fixed=250, target=200, b=0.165 → (1200-250-200)/1.165 ≈ 643.8 (≈644)
-        let terms = AuctionTerms { buyer_premium_rate: 0.165, ..Default::default() };
+        let terms = AuctionTerms {
+            buyer_premium_rate: 0.165,
+            ..Default::default()
+        };
         let h = terms.max_hammer(1200.0, 100.0, 100.0, 30.0, 20.0, 200.0); // freight+parts+testing+risk
         assert!((h - 643.7).abs() < 0.2, "got {h}");
     }
 
     #[test]
     fn all_in_applies_premium_and_gst() {
-        let terms = AuctionTerms { buyer_premium_rate: 0.22, gst_included: true, ..Default::default() };
+        let terms = AuctionTerms {
+            buyer_premium_rate: 0.22,
+            gst_included: true,
+            ..Default::default()
+        };
         // hammer 500, 22% premium → 610; gst_incl so no extra; freight/collection/repair
         let c = terms.all_in(500.0, 80.0, 20.0, 0.0);
         assert!((c - (500.0 + 110.0 + 80.0 + 20.0)).abs() < 1e-6);
@@ -188,10 +217,15 @@ mod tests {
 
     #[test]
     fn warranty_value_and_risk_adjust() {
-        let rm = RiskModel { failure_prob: 0.1, rep_freight: 50.0, replace_cost: 400.0, downtime_cost: 100.0 };
+        let rm = RiskModel {
+            failure_prob: 0.1,
+            rep_freight: 50.0,
+            replace_cost: 400.0,
+            downtime_cost: 100.0,
+        };
         let v = rm.warranty_value();
         assert!((v - 55.0).abs() < 1e-6); // 0.1 * (50+400+100)
-        // with warranty present the risk_adjusted subtracts it; without adds risk
+                                          // with warranty present the risk_adjusted subtracts it; without adds risk
         let with = rm.risk_adjusted(700.0, true);
         let without = rm.risk_adjusted(700.0, false);
         assert!(with < without);
@@ -206,7 +240,11 @@ mod tests {
 
     #[test]
     fn band_ordering_and_interesting() {
-        let band = ValueBand { floor: 300.0, secondary_median: 700.0, refurbished_retail: 1500.0 };
+        let band = ValueBand {
+            floor: 300.0,
+            secondary_median: 700.0,
+            refurbished_retail: 1500.0,
+        };
         assert!(band.is_ordered());
         assert!(band.interesting(500.0, 150.0)); // 500 < 700−150
         assert!(!band.interesting(600.0, 150.0));
@@ -215,8 +253,14 @@ mod tests {
     #[test]
     fn channel_from_prefix_and_infer() {
         assert_eq!(SourceKind::from_str("auction"), Some(SourceKind::Auction));
-        assert_eq!(SourceKind::from_str("refurbisher"), Some(SourceKind::Refurbisher));
-        let obs = Observation { query: "grays".into(), ..Default::default() };
+        assert_eq!(
+            SourceKind::from_str("refurbisher"),
+            Some(SourceKind::Refurbisher)
+        );
+        let obs = Observation {
+            query: "grays".into(),
+            ..Default::default()
+        };
         assert_eq!(channel_of(&obs), SourceKind::Auction);
     }
 }
