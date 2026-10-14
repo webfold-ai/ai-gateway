@@ -24,8 +24,8 @@ pub struct AuctionInput {
     pub current_bid: f64,
     pub watchers: u32,
     pub time_remaining_h: f64,
-    pub seller_score: f64,        // 0..100 feedback %
-    pub comparable_median: f64,   // recent sold median for same model
+    pub seller_score: f64,      // 0..100 feedback %
+    pub comparable_median: f64, // recent sold median for same model
 }
 
 /// The predicted final-price distribution.
@@ -67,13 +67,13 @@ pub fn auction_prediction(inp: &AuctionInput) -> AuctionOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct RiskSignals {
     pub feedback_count: u64,
-    pub negative_rate: f64,      // 0..1
+    pub negative_rate: f64, // 0..1
     pub returns_accepted: bool,
     pub says_untested: bool,
     pub missing_serial_or_photo: bool,
     pub international_shipping: bool,
     pub pickup_only: bool,
-    pub party: f64,              // description length / completeness 0..1
+    pub party: f64, // description length / completeness 0..1
 }
 
 impl RiskSignals {
@@ -86,15 +86,37 @@ impl RiskSignals {
             _ => 0.02,
         } + self.negative_rate * 0.3;
         let r_return = if self.returns_accepted { 0.02 } else { 0.08 };
-        let r_shipping = if self.international_shipping { 0.10 } else if self.pickup_only { 0.05 } else { 0.03 };
-        let r_description = if self.says_untested { 0.08 } else if self.party < 0.5 { 0.06 } else { 0.02 };
-        let r_payment = if self.missing_serial_or_photo { 0.05 } else { 0.01 };
+        let r_shipping = if self.international_shipping {
+            0.10
+        } else if self.pickup_only {
+            0.05
+        } else {
+            0.03
+        };
+        let r_description = if self.says_untested {
+            0.08
+        } else if self.party < 0.5 {
+            0.06
+        } else {
+            0.02
+        };
+        let r_payment = if self.missing_serial_or_photo {
+            0.05
+        } else {
+            0.01
+        };
         r_seller + r_return + r_shipping + r_description + r_payment
     }
 }
 
 /// Risk-adjusted cost: C_risk-adjusted = C_net + Pr(failure)·C_failure + Pr(shipping_damage)·C_damage
-pub fn risk_adjusted(all_in: f64, failure_prob: f64, failure_cost: f64, damage_prob: f64, damage_cost: f64) -> f64 {
+pub fn risk_adjusted(
+    all_in: f64,
+    failure_prob: f64,
+    failure_cost: f64,
+    damage_prob: f64,
+    damage_cost: f64,
+) -> f64 {
     all_in + failure_prob * failure_cost + damage_prob * damage_cost
 }
 
@@ -106,7 +128,14 @@ pub fn expected_resale(complete: f64, partout: f64, p_partout: f64) -> f64 {
 }
 
 /// "why this deal": a human string carrying the main uncertainty, not just a score (item M).
-pub fn why(listing_title: &str, all_in: f64, market_median: f64, risk_adj: f64, main_uncertainty: &str, confidence: f64) -> String {
+pub fn why(
+    listing_title: &str,
+    all_in: f64,
+    market_median: f64,
+    risk_adj: f64,
+    main_uncertainty: &str,
+    confidence: f64,
+) -> String {
     let edge = market_median - risk_adj;
     format!(
         "{} at A${:.0} all-in; A${:.0} below the {:.0} median after risk-adjustment. Confidence {:.0}%. Main uncertainty: {}. (A${:.0} gap between all-in and risk-adjusted)",
@@ -120,13 +149,25 @@ mod tests {
 
     #[test]
     fn auction_prediction_p90_gate() {
-        let inp = AuctionInput { current_bid: 400.0, watchers: 12, time_remaining_h: 48.0, seller_score: 99.0, comparable_median: 700.0 };
+        let inp = AuctionInput {
+            current_bid: 400.0,
+            watchers: 12,
+            time_remaining_h: 48.0,
+            seller_score: 99.0,
+            comparable_median: 700.0,
+        };
         let o = auction_prediction(&inp);
         assert!(o.p10 < o.p50 && o.p50 < o.p90);
         // P90 must exceed the current bid meaningfully (snipe risk) — the gate uses it.
         assert!(o.p90 > 400.0);
         // with 0 watchers and end imminent the jump is milder
-        let inp_flat = AuctionInput { current_bid: 400.0, watchers: 0, time_remaining_h: 1.0, seller_score: 99.0, comparable_median: 700.0 };
+        let inp_flat = AuctionInput {
+            current_bid: 400.0,
+            watchers: 0,
+            time_remaining_h: 1.0,
+            seller_score: 99.0,
+            comparable_median: 700.0,
+        };
         let of = auction_prediction(&inp_flat);
         assert!(of.p90 <= o.p90);
     }
@@ -134,8 +175,20 @@ mod tests {
     #[test]
     fn tested_beats_untested_after_risk() {
         // an untested $500 international with short description vs a tested $700 domestic
-        let untested = RiskSignals { feedback_count: 5, says_untested: true, missing_serial_or_photo: true, international_shipping: true, party: 0.3, ..Default::default() };
-        let tested = RiskSignals { feedback_count: 950, returns_accepted: true, party: 0.9, ..Default::default() };
+        let untested = RiskSignals {
+            feedback_count: 5,
+            says_untested: true,
+            missing_serial_or_photo: true,
+            international_shipping: true,
+            party: 0.3,
+            ..Default::default()
+        };
+        let tested = RiskSignals {
+            feedback_count: 950,
+            returns_accepted: true,
+            party: 0.9,
+            ..Default::default()
+        };
         // untested 500 with high failure+damage cost; tested 700 with low
         let untested_adj = risk_adjusted(500.0, 0.25, 300.0, 0.15, 150.0);
         let tested_adj = risk_adjusted(700.0, 0.05, 300.0, 0.03, 150.0);
@@ -144,7 +197,10 @@ mod tests {
         let ut = untested_adj + untested.transaction_risk() * 400.0;
         let tt = tested_adj + tested.transaction_risk() * 400.0;
         // assertion that models the user's intent: the RANKING should consider both
-        assert_eq!(tested.transaction_risk() < untested.transaction_risk(), true);
+        assert_eq!(
+            tested.transaction_risk() < untested.transaction_risk(),
+            true
+        );
         let _ = (tt, ut);
     }
 
@@ -157,7 +213,14 @@ mod tests {
 
     #[test]
     fn why_message_has_uncertainty() {
-        let s = why("Dell R740", 620.0, 800.0, 640.0, "unknown drive-bay config", 0.64);
+        let s = why(
+            "Dell R740",
+            620.0,
+            800.0,
+            640.0,
+            "unknown drive-bay config",
+            0.64,
+        );
         assert!(s.contains("unknown drive-bay config"));
         assert!(s.contains("Confidence 64%"));
         assert!(s.contains("R740"));

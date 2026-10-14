@@ -12,7 +12,7 @@
 /// One recorded outcome (predicted vs actual) for a purchase/inspection.
 #[derive(Debug, Clone)]
 pub struct Outcome {
-    pub family: String,        // canonical entity family (tcofold::identity)
+    pub family: String, // canonical entity family (tcofold::identity)
     pub price_predicted: f64,
     pub price_actual: f64,
     pub resale_predicted: f64,
@@ -46,7 +46,7 @@ pub struct FamilyCalibration {
     pub sum_e_resale: f64,
     pub sum_abs_e_price: f64,
     pub mae_price: f64,
-    pub bias_price: f64,   // mean E_price — sign tells underpriced/overpriced predictions
+    pub bias_price: f64, // mean E_price — sign tells underpriced/overpriced predictions
     pub mae_resale: f64,
     pub bias_resale: f64,
 }
@@ -58,7 +58,9 @@ pub struct CalibrationLedger {
 
 impl Default for CalibrationLedger {
     fn default() -> Self {
-        Self { outcomes: Vec::new() }
+        Self {
+            outcomes: Vec::new(),
+        }
     }
 }
 
@@ -93,7 +95,11 @@ impl CalibrationLedger {
                 sum_abs_e_price: sum_abs,
                 mae_price: if n > 0 { sum_abs / n as f64 } else { 0.0 },
                 bias_price: if n > 0 { sum_e_price / n as f64 } else { 0.0 },
-                mae_resale: if n > 0 { sum_abs_resale / n as f64 } else { 0.0 },
+                mae_resale: if n > 0 {
+                    sum_abs_resale / n as f64
+                } else {
+                    0.0
+                },
                 bias_resale: if n > 0 { sum_e_resale / n as f64 } else { 0.0 },
             });
         }
@@ -120,10 +126,18 @@ pub fn refit_decision(cal: &FamilyCalibration) -> Refit {
     let sigma = cal.mae_price; // conservative σ estimator
     let half_width = 1.96 * sigma / (cal.n as f64).sqrt();
     if cal.bias_price.abs() <= half_width {
-        Refit::NoChange { reason: format!("price bias {:.2} within CI half-width {:.2}", cal.bias_price, half_width) }
+        Refit::NoChange {
+            reason: format!(
+                "price bias {:.2} within CI half-width {:.2}",
+                cal.bias_price, half_width
+            ),
+        }
     } else {
         // suggested shift: move the predicted price by the bias to remove systematic error
-        Refit::Refit { suggested_shift: -cal.bias_price, n: cal.n }
+        Refit::Refit {
+            suggested_shift: -cal.bias_price,
+            n: cal.n,
+        }
     }
 }
 
@@ -134,8 +148,12 @@ mod tests {
     fn outcome(family: &str, pp: f64, pa: f64) -> Outcome {
         Outcome {
             family: family.into(),
-            price_predicted: pp, price_actual: pa,
-            resale_predicted: 0.0, resale_actual: 0.0, power_predicted_w: 0.0, power_actual_w: 0.0,
+            price_predicted: pp,
+            price_actual: pa,
+            resale_predicted: 0.0,
+            resale_actual: 0.0,
+            power_predicted_w: 0.0,
+            power_actual_w: 0.0,
             date: "2026-08-30".into(),
         }
     }
@@ -156,23 +174,50 @@ mod tests {
 
     #[test]
     fn one_sale_never_refits() {
-        let c = FamilyCalibration { family: "R740".into(), n: 1, sum_e_price: 100.0, sum_abs_e_price: 100.0, mae_price: 100.0, bias_price: 100.0, ..Default::default() };
+        let c = FamilyCalibration {
+            family: "R740".into(),
+            n: 1,
+            sum_e_price: 100.0,
+            sum_abs_e_price: 100.0,
+            mae_price: 100.0,
+            bias_price: 100.0,
+            ..Default::default()
+        };
         assert_eq!(refit_decision(&c), Refit::NotReady { n: 1 });
     }
 
     #[test]
     fn many_sales_within_ci_no_change() {
         // n=10, MAE 20 → half=1.96·20/√10 ≈ 12.4; bias 5 < 12.4 → no change
-        let c = FamilyCalibration { family: "R740".into(), n: 10, sum_e_price: 50.0, sum_abs_e_price: 200.0, mae_price: 20.0, bias_price: 5.0, ..Default::default() };
+        let c = FamilyCalibration {
+            family: "R740".into(),
+            n: 10,
+            sum_e_price: 50.0,
+            sum_abs_e_price: 200.0,
+            mae_price: 20.0,
+            bias_price: 5.0,
+            ..Default::default()
+        };
         assert!(matches!(refit_decision(&c), Refit::NoChange { .. }));
     }
 
     #[test]
     fn many_sales_with_real_bias_refits() {
         // n=10, MAE 20, bias 40 → 40 > 12.4 → refit by −40
-        let c = FamilyCalibration { family: "R740".into(), n: 10, sum_e_price: 400.0, sum_abs_e_price: 200.0, mae_price: 20.0, bias_price: 40.0, ..Default::default() };
+        let c = FamilyCalibration {
+            family: "R740".into(),
+            n: 10,
+            sum_e_price: 400.0,
+            sum_abs_e_price: 200.0,
+            mae_price: 20.0,
+            bias_price: 40.0,
+            ..Default::default()
+        };
         match refit_decision(&c) {
-            Refit::Refit { suggested_shift, n } => { assert_eq!(suggested_shift, -40.0); assert_eq!(n, 10); }
+            Refit::Refit { suggested_shift, n } => {
+                assert_eq!(suggested_shift, -40.0);
+                assert_eq!(n, 10);
+            }
             other => panic!("expected refit, got {other:?}"),
         }
     }

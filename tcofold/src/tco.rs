@@ -12,13 +12,13 @@ use crate::spec::{CoreClass, ServerSpec};
 #[derive(Debug, Clone)]
 pub struct NodeConfig {
     pub elec_aud_per_kwh: f64,
-    pub co2_kg_per_kwh: f64,        // AU grid factor, 2026
+    pub co2_kg_per_kwh: f64, // AU grid factor, 2026
     pub idle_w: f64,
     pub load_w: f64,
-    pub load_frac: f64,             // u — fraction of time under load
+    pub load_frac: f64, // u — fraction of time under load
     pub maintenance_aud_yr_hardware: f64,
     pub horizon_years: f64,
-    pub depreciation_rate: f64,     // d — annual, hardware
+    pub depreciation_rate: f64, // d — annual, hardware
     pub salvage_floor_aud: f64,
     /// discount rate r for the energy integral (e^{−rt}); 0 → simple sum
     pub discount_rate: f64,
@@ -27,8 +27,8 @@ pub struct NodeConfig {
 impl Default for NodeConfig {
     fn default() -> Self {
         Self {
-            elec_aud_per_kwh: 0.34,          // SYNTHETIC AU residential~small-biz rate
-            co2_kg_per_kwh: 0.42,            // SYNTHETIC AU grid factor 2026
+            elec_aud_per_kwh: 0.34, // SYNTHETIC AU residential~small-biz rate
+            co2_kg_per_kwh: 0.42,   // SYNTHETIC AU grid factor 2026
             idle_w: 180.0,
             load_w: 320.0,
             load_frac: 0.25,
@@ -55,7 +55,8 @@ impl EnergyModel {
         let avg_kw = (idle_w * (1.0 - u) + load_w * u) / 1000.0;
         let hours = cfg.horizon_years * 8760.0;
         let energy_kwh = if cfg.discount_rate > 0.0 {
-            avg_kw * hours * (1.0 - (-cfg.discount_rate * cfg.horizon_years).exp()) / (cfg.discount_rate * cfg.horizon_years)
+            avg_kw * hours * (1.0 - (-cfg.discount_rate * cfg.horizon_years).exp())
+                / (cfg.discount_rate * cfg.horizon_years)
         } else {
             avg_kw * hours
         };
@@ -70,26 +71,36 @@ impl EnergyModel {
 
 #[derive(Debug, Clone)]
 pub struct Capability {
-    pub cpu_index: f64,     // cores·efficiency z-score 0..1 (binormalised)
+    pub cpu_index: f64, // cores·efficiency z-score 0..1 (binormalised)
     pub ram_gb: f64,
-    pub ram_util: f64,      // 1 − e^{−R/R0} (diminishing returns, seed §3)
+    pub ram_util: f64, // 1 − e^{−R/R0} (diminishing returns, seed §3)
     pub bays_util: f64,
     pub storage_tb: f64,
-    pub gpu: f64,           // 0/1
+    pub gpu: f64, // 0/1
     pub net_score: f64,
-    pub age_penalty: f64,   // e^{−λ_s·A_server}·e^{−λ_c·A_CPU} (seed §3)
-    pub utility: f64,       // Σ w·(each z 0..1) → 0..1
+    pub age_penalty: f64, // e^{−λ_s·A_server}·e^{−λ_c·A_CPU} (seed §3)
+    pub utility: f64,     // Σ w·(each z 0..1) → 0..1
 }
 
 /// Capability weighting for a virtualisation/storage homelab (seed's example weights).
 /// The normalisation anchors come from the R730xd baseline per the seed doc.
 /// When a real `CpuFact` is present it supplies cores/MT/year/TDP (measured); otherwise
 /// the SYNTHETIC class fallbacks are used.
-pub fn capability(spec: &ServerSpec, _cpu_benchmark_cores: f64, _existing_ram_gb: f64, base_cap: &CapabilityAnchor, fact: Option<&crate::cpu_data::CpuFact>) -> Capability {
-    let cores = spec.cpu_cores_hint.as_ref()
+pub fn capability(
+    spec: &ServerSpec,
+    _cpu_benchmark_cores: f64,
+    _existing_ram_gb: f64,
+    base_cap: &CapabilityAnchor,
+    fact: Option<&crate::cpu_data::CpuFact>,
+) -> Capability {
+    let cores = spec
+        .cpu_cores_hint
+        .as_ref()
         .and_then(|c| c.value.parse::<f64>().ok())
         .or_else(|| fact.map(|f| f.cores as f64))
-        .unwrap_or_else(|| typical_cores(spec.core_efficiency_class) * spec.cpu_count.max(1) as f64);
+        .unwrap_or_else(|| {
+            typical_cores(spec.core_efficiency_class) * spec.cpu_count.max(1) as f64
+        });
     let eff = spec.core_efficiency_class.efficiency();
     // real measured multithread score beats the cores×efficiency heuristic when present
     let cpu_index = if let Some(mt) = fact.map(|f| f.multithread_mark).filter(|m| *m > 0.0) {
@@ -106,9 +117,12 @@ pub fn capability(spec: &ServerSpec, _cpu_benchmark_cores: f64, _existing_ram_gb
     };
     let gpu = if spec.has_gpu { 1.0 } else { 0.0 };
     let net_score = 0.9; // 10GbE-era assumption on modern chassis; SYNTHETIC
-    // age penalty — seed: stability = e^{−λ_s·A}. λ_s=0.06 & λ_c=0.02 per year. The CPU's
-    // real first-seen year (when the fact is present) replaces the chassis era heuristic.
-    let cpu_year = fact.map(|f| f.first_seen_year).filter(|y| *y > 0).unwrap_or(spec.release_year);
+                         // age penalty — seed: stability = e^{−λ_s·A}. λ_s=0.06 & λ_c=0.02 per year. The CPU's
+                         // real first-seen year (when the fact is present) replaces the chassis era heuristic.
+    let cpu_year = fact
+        .map(|f| f.first_seen_year)
+        .filter(|y| *y > 0)
+        .unwrap_or(spec.release_year);
     let age_server = (2026.0 - spec.release_year as f64).max(0.0);
     let age_cpu = (2026.0 - cpu_year as f64).max(0.0);
     let age_penalty = (-0.06 * age_server).exp() * (-0.02 * age_cpu).exp();
@@ -116,15 +130,26 @@ pub fn capability(spec: &ServerSpec, _cpu_benchmark_cores: f64, _existing_ram_gb
     let utility = 0.30 * cpu_index
         + 0.20 * ram_util
         + 0.15 * bays_util
-        + 0.10 * if spec.storage_tb_for_score() > 0 { 1.0 } else { 0.0 }
+        + 0.10
+            * if spec.storage_tb_for_score() > 0 {
+                1.0
+            } else {
+                0.0
+            }
         + 0.10 * gpu
         + 0.10 * net_score
         + 0.05 * age_penalty;
 
     Capability {
-        cpu_index, ram_gb, ram_util, bays_util,
+        cpu_index,
+        ram_gb,
+        ram_util,
+        bays_util,
         storage_tb: spec.drive_count_hint as f64,
-        gpu, net_score, age_penalty, utility,
+        gpu,
+        net_score,
+        age_penalty,
+        utility,
     }
 }
 
@@ -138,7 +163,12 @@ pub struct CapabilityAnchor {
 }
 impl Default for CapabilityAnchor {
     fn default() -> Self {
-        Self { max_cpu_index: 84.0, ram_r0: 192.0, max_bays: 24.0, max_cpu_mark: 40000.0 }
+        Self {
+            max_cpu_index: 84.0,
+            ram_r0: 192.0,
+            max_bays: 24.0,
+            max_cpu_mark: 40000.0,
+        }
     }
 }
 
@@ -147,7 +177,7 @@ impl Default for CapabilityAnchor {
 pub struct Resale {
     pub complete_aud: f64,
     pub part_out_aud: f64,
-    pub net_aud: f64,          // min, minus disassembly/fees/outbound
+    pub net_aud: f64, // min, minus disassembly/fees/outbound
     pub uses_parts: Vec<String>,
     pub tainted: bool,
 }
@@ -166,11 +196,11 @@ pub struct TcoResult {
     pub resale_part_out_aud: f64,
     pub depreciation_per_yr: f64,
     pub maintenance_aud: f64,
-    pub tco_aud: f64,                    // C_net accross horizon
-    pub payoff_vps_months: Option<f64>,  // months to repay tco vs monthly VPS line
+    pub tco_aud: f64,                        // C_net accross horizon
+    pub payoff_vps_months: Option<f64>,      // months to repay tco vs monthly VPS line
     pub payoff_vs_existing_aud: Option<f64>, // tco − existing_node_tco (<0 → swapping pays)
     pub payoff_upgrade_months: Option<f64>,
-    pub value_score: f64,                // U / (ready + tco) per dollar
+    pub value_score: f64, // U / (ready + tco) per dollar
     pub upgrades: Vec<Upgrade>,
 }
 
@@ -291,14 +321,25 @@ pub fn upgrade_delta(
     }
 }
 
-fn upgrade_candidates(spec: &ServerSpec, cfg: &NodeConfig, base_utility: f64, out: &mut Vec<Upgrade>) {
+fn upgrade_candidates(
+    spec: &ServerSpec,
+    cfg: &NodeConfig,
+    base_utility: f64,
+    out: &mut Vec<Upgrade>,
+) {
     // RAM lift to 128/192 if the listing lacks it
     let target_ram = if spec.ram_gb < 96 { 96 } else { 0 };
     if target_ram > 0 {
         let add = (target_ram - spec.ram_gb) as f64;
         let p = parts::ram_price_aud(add);
         let util = UtilityLiftCalc::ram(spec.ram_gb as f64 + add);
-        out.push(upgrade_delta(&format!("+{add:.0}GB RAM → {target_ram}GB"), &p, cfg, base_utility, util));
+        out.push(upgrade_delta(
+            &format!("+{add:.0}GB RAM → {target_ram}GB"),
+            &p,
+            cfg,
+            base_utility,
+            util,
+        ));
     }
     // storage tier comparison — consumer SSD vs enterprise/M.2-RAID (the risk question)
     // present as the two storage builds
@@ -319,8 +360,16 @@ fn typical_cores(cls: CoreClass) -> f64 {
 
 /// Power budget curve — per platform + parts. When a real `CpuFact` supplies the TDP,
 /// the load ceiling is driven by measured TDP; otherwise SYNTHETIC class values.
-pub fn power_budget(spec: &ServerSpec, _cfg: &NodeConfig, fact: Option<&crate::cpu_data::CpuFact>) -> (f64, f64) {
-    let n_cpu = if spec.cpu_count > 0 { spec.cpu_count as f64 } else { 1.0 };
+pub fn power_budget(
+    spec: &ServerSpec,
+    _cfg: &NodeConfig,
+    fact: Option<&crate::cpu_data::CpuFact>,
+) -> (f64, f64) {
+    let n_cpu = if spec.cpu_count > 0 {
+        spec.cpu_count as f64
+    } else {
+        1.0
+    };
     let chassis_idle = 95.0;
     let per_cpu_load = fact
         .map(|f| f.tdp_w)
@@ -334,7 +383,10 @@ pub fn power_budget(spec: &ServerSpec, _cfg: &NodeConfig, fact: Option<&crate::c
             CoreClass::Unknown => 90.0,
         });
     let load_extra = per_cpu_load * n_cpu * 1.6;
-    (chassis_idle + 60.0 * n_cpu, chassis_idle + load_extra + 40.0)
+    (
+        chassis_idle + 60.0 * n_cpu,
+        chassis_idle + load_extra + 40.0,
+    )
 }
 
 /// Resale: complete-server comps (age-depreciated fraction of new-ish value) vs
@@ -353,7 +405,9 @@ pub fn resale_estimate(spec: &ServerSpec, listing_aud: f64, cfg: &NodeConfig) ->
     let ram = if spec.ram_gb > 0 {
         let p = parts::ram_price_aud(spec.ram_gb as f64);
         Some(p.resale_aud)
-    } else { None };
+    } else {
+        None
+    };
     if let Some(r) = ram {
         parts_list.push(format!("RAM resale ≈ ${r:.0}"));
     }
@@ -368,14 +422,25 @@ pub fn resale_estimate(spec: &ServerSpec, listing_aud: f64, cfg: &NodeConfig) ->
     }
     let cpu_r = cpu.resale_aud;
     let ram_r = ram.unwrap_or(0.0);
-    let gpu_r = spec.gpu_field.as_ref().and_then(|f| parts::gpu(&f.value)).map(|g| g.resale_aud).unwrap_or(0.0);
+    let gpu_r = spec
+        .gpu_field
+        .as_ref()
+        .and_then(|f| parts::gpu(&f.value))
+        .map(|g| g.resale_aud)
+        .unwrap_or(0.0);
     let tray_r = parts::tray(spec.drive_count_hint).resale_aud;
     let part_sum = cpu_r + ram_r + gpu_r + tray_r;
     let part_out_aud = part_sum * 0.75; // − disassembly/fees/shipping ≈ 25%
     let net_aud = complete_aud.min(part_out_aud).max(0.0);
 
     let _ = listing_aud;
-    Resale { complete_aud, part_out_aud, net_aud, uses_parts: parts_list, tainted: true }
+    Resale {
+        complete_aud,
+        part_out_aud,
+        net_aud,
+        uses_parts: parts_list,
+        tainted: true,
+    }
 }
 
 /// Utility after a RAM lift — the `1−e^{−R/R0}` curve with the new total.
@@ -399,8 +464,19 @@ pub struct Compare {
 impl Compare {
     pub fn new(a: TcoResult, b: TcoResult, a_name: String, b_name: String) -> Self {
         let cheaper_tco = if a.tco_aud <= b.tco_aud { "A" } else { "B" };
-        let better_value = if a.value_score >= b.value_score { "A" } else { "B" };
-        Self { a, b, a_name, b_name, cheaper_tco, better_value }
+        let better_value = if a.value_score >= b.value_score {
+            "A"
+        } else {
+            "B"
+        };
+        Self {
+            a,
+            b,
+            a_name,
+            b_name,
+            cheaper_tco,
+            better_value,
+        }
     }
 }
 

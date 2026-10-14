@@ -35,7 +35,7 @@ pub mod uses;
 
 pub use channel::{AuctionTerms, RiskModel, SourceKind, ValueBand};
 pub use cpu_data::{parse_cpu_page, CpuFact};
-pub use fleet::{fleet_fit, fit_spec, FleetNode, FleetFit};
+pub use fleet::{fit_spec, fleet_fit, FleetFit, FleetNode};
 pub use needs::{Category, MarketStats, Observation, Verdict};
 pub use price::{dropped_items, price_history, PriceHistory};
 pub use spec::{ServerSpec, SpecField};

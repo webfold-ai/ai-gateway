@@ -29,8 +29,16 @@ fn main() {
         );
     }
     println!();
-    println!("  TOTAL cloud shadow bill:  A${:.0}/mo  (${:.0}/yr)", cloud_total, cloud_total * 12.0);
-    println!("  TOTAL own-share:          A${:.0}/mo  (${:.0}/yr)", own_total, own_total * 12.0);
+    println!(
+        "  TOTAL cloud shadow bill:  A${:.0}/mo  (${:.0}/yr)",
+        cloud_total,
+        cloud_total * 12.0
+    );
+    println!(
+        "  TOTAL own-share:          A${:.0}/mo  (${:.0}/yr)",
+        own_total,
+        own_total * 12.0
+    );
     println!("  Business case: owning this fleet saves ~A${:.0}/mo vs renting the same services on the cheapest cloud provider",
         (cloud_total - own_total).max(0.0));
 
