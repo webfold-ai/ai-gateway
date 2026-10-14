@@ -39,3 +39,12 @@ service.json
 
 # Ignore postgres data for docker-compose
 example/docker/pgdata
+
+# Agent scratch - never commit
+.harness/
+.box/
+.cache/
+__pycache__/
+*.pyc
+*.log
+
