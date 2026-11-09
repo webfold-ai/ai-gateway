@@ -151,8 +151,9 @@ impl VectorService {
     pub fn own_monthly(&self, fp: &ServiceFootprint, node: &OwnNode) -> f64 {
         let cpu_nodes = fp.vcores / node.vcores;
         let nodes = cpu_nodes.max(fp.ram_gb / node.ram_gb);
-        // utilisation of the nodes the service occupies: its cores over the cores of those nodes
-        let u_node = if nodes > 0.0 { (cpu_nodes / nodes).clamp(0.0, 1.0) } else { 0.0 };
+        // average utilisation of the nodes the service occupies: the cores it actually uses over the cores of those
+        // nodes. `fp.vcores` is sized with headroom (demand / util), so the cores in use are `util` of it.
+        let u_node = if nodes > 0.0 { (self.util * cpu_nodes / nodes).clamp(0.0, 1.0) } else { 0.0 };
         let cfg = NodeConfig { horizon_years: 1.0, ..NodeConfig::default() };
         let power_mo = EnergyModel::compute(node.idle_w, node.load_w, u_node, &cfg).energy_cost_aud / 12.0;
         nodes * (power_mo + node.capex / (node.life_years * 12.0) + node.ops_mo)
@@ -188,8 +189,10 @@ impl VectorService {
     pub fn rank(&self, formats: &[ScanFormat], node: &OwnNode, min_recall: f64) -> Result<Vec<Costed>, String> {
         let mut out = Vec::new();
         for f in formats {
+            // `f64::min` returns the other operand when one is NaN, so a non-finite recall must be excluded
+            // explicitly: it is not a measurement, and must not pass the floor on the strength of the other corpus
             let worst = match (f.recall_clustered, f.recall_isotropic) {
-                (Some(a), Some(b)) => a.min(b),
+                (Some(a), Some(b)) if a.is_finite() && b.is_finite() => a.min(b),
                 _ => continue,
             };
             if worst < min_recall {
@@ -221,6 +224,11 @@ pub fn parse_formats(csv: &str) -> Result<Vec<ScanFormat>, String> {
         }
         let num = |k: usize| c[k].parse::<f64>().map_err(|_| format!("{} is not a number: {:?}", at(k), c[k]));
         let opt = |k: usize| if c[k].is_empty() { Ok(None) } else { num(k).map(Some) };
+        // a recall is a fraction: NaN or infinity parse as numbers but are not measurements
+        let recall = |k: usize| match opt(k)? {
+            Some(r) if !(r.is_finite() && (0.0..=1.0).contains(&r)) => Err(format!("{} must be a recall in [0, 1], got {r}", at(k))),
+            other => Ok(other),
+        };
         let bytes = num(1)?;
         if !(bytes > 0.0) {
             return Err(format!("{} must be positive", at(1)));
@@ -236,8 +244,8 @@ pub fn parse_formats(csv: &str) -> Result<Vec<ScanFormat>, String> {
             c_row: Band3::new(num(2)?, num(3)?, num(4)?)?,
             c_row_batched: batched,
             batch: c[8].parse().map_err(|_| format!("{} is not a whole number", at(8)))?,
-            recall_clustered: opt(9)?,
-            recall_isotropic: opt(10)?,
+            recall_clustered: recall(9)?,
+            recall_isotropic: recall(10)?,
             rerank: match c[11] {
                 "0" => false,
                 "1" => true,
@@ -326,15 +334,21 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_node_draws_more_power_than_an_idle_one() {
+    fn a_busy_node_draws_more_power_than_an_idle_one_and_headroom_is_not_load() {
         // both services occupy exactly one node: one by memory with almost no cores, one by cores with almost no memory
         let node = OwnNode::default();
         let mem = ServiceFootprint { name: "m", service_type: ServiceType::Vm, vcores: 0.01, ram_gb: node.ram_gb, storage_gb: 0.0, saas_aud_month: 0.0, gb_egress_month: 0.0, alt: "" };
         let cpu = ServiceFootprint { vcores: node.vcores, ram_gb: 0.01, ..mem.clone() };
-        let s = svc();
-        let (idle, busy) = (s.own_monthly(&mem, &node), s.own_monthly(&cpu, &node));
-        // (load_w - idle_w) kW over a month at the default tariff is about A$35
-        assert!(busy - idle > 25.0 && busy - idle < 45.0, "{idle} vs {busy}");
+        // (load_w - idle_w) kW over a month at the default tariff is about A$34.75 at full load
+        let full = (node.load_w - node.idle_w) / 1000.0 * 8760.0 * 0.34 / 12.0;
+        let mut s = svc();
+        s.util = 1.0;
+        let d1 = s.own_monthly(&cpu, &node) - s.own_monthly(&mem, &node);
+        assert!((d1 - full).abs() < 1.0, "full load: {d1} vs {full}");
+        // the footprint was sized with 40% headroom, so the cores in use are 60% of it: 60% of the power step
+        s.util = 0.6;
+        let d6 = s.own_monthly(&cpu, &node) - s.own_monthly(&mem, &node);
+        assert!((d6 - 0.6 * full).abs() < 1.0, "headroom must not be priced as load: {d6} vs {}", 0.6 * full);
     }
 
     #[test]
@@ -355,6 +369,19 @@ mod tests {
         let r = svc().rank(&[weak, unknown, ok], &OwnNode::default(), 0.95).unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].format, "ok");
+    }
+
+    #[test]
+    fn a_non_finite_recall_is_not_a_measurement() {
+        // parse refuses it
+        for bad in ["NaN", "inf", "-0.1", "1.5"] {
+            let csv = format!("h\nint8,1028,1e-7,2e-7,3e-7,,,,16,1.0,{bad},1\n");
+            assert!(parse_formats(&csv).is_err(), "{bad} must be refused");
+        }
+        // and a format built directly with a NaN recall cannot pass the floor on the other corpus's value
+        let mut f = fmt("nan", 1028.0, 2e-7, true);
+        f.recall_isotropic = Some(f64::NAN);
+        assert!(svc().rank(&[f], &OwnNode::default(), 0.95).unwrap().is_empty());
     }
 
     #[test]
