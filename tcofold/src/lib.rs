@@ -32,6 +32,7 @@ pub mod rent;
 pub mod spec;
 pub mod tco;
 pub mod uses;
+pub mod vector;
 
 pub use channel::{AuctionTerms, RiskModel, SourceKind, ValueBand};
 pub use cpu_data::{parse_cpu_page, CpuFact};
