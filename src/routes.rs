@@ -6,7 +6,7 @@ use axum::{
     routing::post,
 };
 use axum_prometheus::PrometheusMetricLayerBuilder;
-use bedrock::runtime::metrics::Registry;
+use biota_metrics::Registry;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .with_default_metrics()
         .build_pair();
 
-    // Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
+    // `biota_metrics::Registry` — the unified Ptyktos metrics surface
     // that fleet-daemon already uses for its dialkey-published `/metrics`. Same render format
     // (Prometheus text exposition); appended to the axum-prometheus output so existing
     // scrapers still see HTTP-level metrics (request counts, latency) AND application-level

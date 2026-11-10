@@ -5,7 +5,7 @@
 //! deriving, keeps that distinction honest instead of skipping straight to hand-labeled data.
 
 use crate::pipelines::switchyard::guard::fnv1a32;
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 
 /// One recorded span: which kind of call, its name, the input it saw, and the output it produced.
 /// Auto's own taxonomy (`model_call`/`tool_call`/`env_read`/...) narrowed to what this crate's

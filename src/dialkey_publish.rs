@@ -22,8 +22,8 @@
 //! `BIND` (or `AI_GATEWAY_BIND`) is the bind string; the port is parsed off
 //! the suffix. If `AI_GATEWAY_BIND` is absent the publish is skipped.
 
-use bedrock::transport::dialkey::{self, opsfold_service_with_path};
-use bedrock::transport::pkarr::RelayClient;
+use transport::dialkey::{self, opsfold_service_with_path};
+use transport::pkarr::RelayClient;
 use std::env;
 use tracing::{info, warn};
 

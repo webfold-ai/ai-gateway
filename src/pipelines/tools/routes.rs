@@ -22,7 +22,7 @@ use axum::{
     Json, Router,
 };
 use conduit::hooks::HookBus;
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;

@@ -23,7 +23,7 @@
 //! let _next = r.generate(b"the ", 32);    // the spinor loop, O(order)/byte
 //! ```
 
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 
 /// The flat count state: `(order, packed-context, byte) → occurrence count`. The suffix filtration
 /// as one Table; the fold is [`Table::add`] on the `Copy` key (foldhash, no `String`, no per-token
@@ -283,7 +283,7 @@ impl CountLM {
             payload.extend_from_slice(&b.to_le_bytes());
             payload.extend_from_slice(&c.to_le_bytes());
         }
-        hashtrinity::codec::compress(&payload)
+        wirefold::codec::compress(&payload)
     }
 
     /// The model's **true code length**: the compressed `.seed` size in bytes. This is the exact
@@ -310,7 +310,7 @@ impl CountLM {
     #[cfg(feature = "codec")]
     pub fn from_seed_bytes(bytes: &[u8]) -> std::io::Result<CountLM> {
         let err = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
-        let payload = hashtrinity::codec::decompress(bytes);
+        let payload = wirefold::codec::decompress(bytes);
         if payload.len() < 16 || &payload[..7] != b"HTCLM01" {
             return Err(err("bad magic (not a HTCLM01 .seed)"));
         }

@@ -69,20 +69,11 @@ regex = "1"
 # branch, so `cargo update -p telos-client` is the only thing that can move this.
 telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913733a9f6a6d0064fb4c3ab52746f9d7", package = "telos-client" }
 
-# hashtrinity::Table -- the ecosystem's own map type (pipelines::tools' MCP
-# federation port from conduit uses it, same source/rev/features conduit itself pins).
-# "codec" adds SyntaxTerm/parse_surface/render_surface -- the jev consult's JSON handling
-# (switchyard::consult) uses this instead of serde_json, per workspace convention.
-# Pinned to the independent hashtrinity repo (not the old fold monorepo) on
-# gitlab.tas.twn.network, at the exact commit telos-client's own transitive
-# hashtrinity dependency currently resolves to (confirmed via `cargo generate-lockfile`).
-# NOTE: telos-client's own Cargo.toml (a separate repo) still floats that transitive
-# edge on `branch = "main"` unpinned. Cargo treats a branch edge and a rev edge to the
-# same URL as different sources, so hashtrinity still compiles twice until telos-client
-# pins its own copy -- a `[patch]` here can't fix it (Cargo rejects patching a source
-# with an identical-at-resolve-time rev as "same source, patches must differ"). This
-# pin at least guarantees ai-gateway's own edge can't drift under us.
-hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", rev = "0bcfe0e7bdc616dfe17c083c3a8fa7be242f3951", features = ["derive", "codec"] }
+# apeiron: `Table`, `Monoid`, `Regen` (the pipelines' maps and the countlm/boost folds) and the crypto helpers
+# (`sha256`, `hmac_sha256`, `rand_bytes`). wirefold: the `Error` type and the `codec` (`compress`/`decompress`).
+# Both at the pins wirefold itself uses, so the graph carries one apeiron.
+apeiron = { git = "https://github.com/webfold-ai/apeiron", rev = "d0eda3226193542949306f767d7280404921546f" }
+wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "c03062ef886f16948a2b0ba1c7086c1c0b3da272", features = ["error"] }
 
 # pipelines::switchyard -- Switchyard/Endpoint/Tier/Role/Strategy/Need/Destination, PLUS
 # TimGate/TimVerdict/tim_consult/tim_gate_of, come from here now (2026-09-21), not
@@ -95,40 +86,19 @@ hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.gi
 # functional change.
 guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
 
-# Ptyktos/relayfold — upstream-selection / load-balance / health core for the
-# AI gateway's provider pool (replaces the HashMap-backed ProviderRegistry).
-# Path dep, not git: relayfold's Cargo.toml floats its transitive hashtrinity on
-# branch=main while this crate pins hashtrinity at rev=0bcfe0e7 with derive+codec
-# features — Cargo treats those as distinct sources and rejects a [patch] that
-# tries to redirect them through the same vendored path. A path dep on relayfold
-# pulls only this crate's own dependencies; the existing [patch] below collapses
-# the resulting hashtrinity (branch=main) edge into the same vendored source the
-# rest of the tree already compiles. RFC 0023 §3.1 / Phase 1.3.
-relayfold = { path = "/home/ctown/projects/relayfold/relayfold" }
-# Ptyktos/sangsec — the platform-native rule form (SecRule) used by Ptyktos/talon's MILTER,
-# Ptyktos/opsfold, Ptyktos/syndesi, and now by ai-gateway's supplemental prompt-injection
-# signal. Same source as Ptyktos/sangsec (Phase 3 RFC 0023); Cargo.lock pins the revision.
-# The transitive declaration in Ptyktos/fold (already in Cargo.lock) means adding it
-# directly here does not pull a second copy — cargo reuses the existing graph entry.
-sangsec = { git = "https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git", branch = "main" }
+# Ptyktos/relayfold: upstream selection, load balancing and health for the provider pool (RFC 0023 section 3.1).
+relayfold = { git = "https://github.com/Ptyktos/relayfold", package = "relayfold" }
+# Ptyktos/sangsec: the platform-native rule form (SecRule), used by the supplemental prompt-injection signal.
+sangsec = { git = "https://github.com/Ptyktos/sangsec", branch = "main" }
 
-# Ptyktos/kleis — platform credential plane (Phase 2.1 slice 2/2). Path dep:
-# ai-gateway derives the API-key-auth master via `Seal::from_seed(server_secret)
-# .key_for("auth/api-key")`, so it needs the kleis `Seal` type in its own
-# compile graph. kleis's own dep tree (hashtrinity) matches the one ai-gateway
-# already ships, so this dep is a single-crate pull.
-kleis = { path = "/home/ctown/projects/kleis", default-features = false }
+
 # Phase 2.5 slice 2/2 — dialkey publishing mirrors fleet-daemon/src/main.rs
 # which uses `local_ip_address::local_ip()` to get the bind-side IP.
 local-ip-address = "0.6"
 
-# Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
-# (counter/gauge/histogram, Prometheus text exposition) that fleet-daemon already uses
-# for `/metrics`. Phase 2.5 of RFC 0023. Pulled from the same `Ptyktos/fold` rev that
-# is already in Cargo.lock, so no extra compile cost (the bedrock package was already
-# being built via the fold dep tree; declaring it directly is a `package = "bedrock"`
-# re-export, not a new source).
-bedrock = { git = "https://github.com/Ptyktos/fold", rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8", package = "bedrock" }
+# Ptyktos/biota `biota-metrics`: counters, gauges and histograms with labels, rendered as Prometheus text
+# exposition. Replaces `bedrock::runtime::metrics::Registry`. Pin to a rev once Ptyktos/biota#7 is merged.
+biota-metrics = { git = "https://github.com/Ptyktos/biota", branch = "claude/confident-hamilton-u5lcc4", package = "biota-metrics" }
 # Prompt-injection detection (local rules) + PII detection (a real HTTP consult with pii-svc,
 # `pii-consult` feature) over the incoming chat text — a real gap this workspace had none of
 # (Switchyard/verdict-consult pick a model TIER, they never inspect the request's own content for
@@ -155,76 +125,25 @@ sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", branch = "main
 # `default-features = true` (or add `features = ["ml"]`) later if the semantic path is wanted.
 headroom-core = { git = "https://github.com/Ptyktos/headroom.git", rev = "356f80b587e08f2a69aa4fc658ea32f8b5ee5242", default-features = false }
 
-# Resource/context aggregation middleware — artifact server (uploads,
-# versions, review links, comments), MCP client + federation, hcom bus.
-# conduit: pinned to the local checkout so the hooks surface
-# (src/hooks.rs, dispatch_federated_with_hooks) added in commits
-# ddb3fd6..HEAD on ~/projects/conduit is visible to this crate.
-# Production should bump to a published rev once those hooks commits
-# are merged to origin/main and a tag exists; the only consumer of
-# `conduit::hooks` here is the dispatcher call inside
-# pipelines::tools::federation::call_federated_with_hooks.
-conduit = { path = "../conduit" }
-
-# telos-client's and headroom-core's own Cargo.toml files (separate repos) still float
-# their transitive hashtrinity dep on unpinned branch=main. Cargo treats a branch edge and
-# a rev edge to the same URL as different sources even at an identical commit, and rejects
-# a [patch] whose replacement is just another reference to that same URL ("patches must
-# point to different sources"). A local path is a genuinely different source kind, so it
-# sidesteps that check and actually collapses both edges into one compiled package.
-# Pointed at the canonical local checkout (~/projects/hashtrinity), NOT a vendored
-# clone. This previously pointed at `./.vendor/hashtrinity` -- a disposable, gitignored
-# shallow checkout that had to be re-cloned by hand whenever the git dep moved. A path
-# dep to the real crate is a genuinely different source kind, so it satisfies cargo's
-# "patches must point to different sources" rule without anyone maintaining a copy.
-[patch."https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git"]
-# CORRECTION 2026-10-05: both targets below carried an extra `hashtrinity` segment and neither
-# resolved — the build failed with `unable to update /home/ctown/projects/hashtrinity/hashtrinity`.
-# `~/projects/hashtrinity` is a workspace *whose root manifest is also a package*:
-#   [workspace] members = ["hashtrinity_derive", "hashtrinity_codegen"]
-#   [package]   name    = "hashtrinity"
-# So the `hashtrinity` package is the repo root and `hashtrinity_derive` sits beside it. The
-# `hashtrinity/` subdirectory exists but holds only `src/words/` — no manifest; it is a leftover
-# of the extraction, not a crate. Verified: `ls hashtrinity/hashtrinity_derive` -> no such dir,
-# `ls hashtrinity_derive/Cargo.toml` -> present.
-#
-# The *reason* for a path dep above is unchanged and still correct: it is what makes this a
-# different source kind so cargo's "patches must point to different sources" rule is satisfied
-# while collapsing the duplicate hashtrinity. Only the two paths were wrong.
-hashtrinity = { path = "../hashtrinity" }
-hashtrinity_derive = { path = "../hashtrinity/hashtrinity_derive" }
+# Ptyktos/conduit: resource/context aggregation middleware (MCP client + federation, the hooks surface used by
+# pipelines::tools::federation::call_federated_with_hooks).
+conduit = { git = "https://github.com/Ptyktos/conduit" }
 
 [lib]
 name = "hub_lib"
 path = "src/lib.rs"
 
 [features]
-# Opt-in backend swap: when enabled, the Anthropic provider's HTTP client
-# uses Ptyktos/transport's rustls + pkarr-aware client. Without this
-# feature flag, the provider keeps the existing reqwest path. Phase 4.2
-# of RFC 0023 (transport HTTP migration) — the flag exists so the
-# migration is operator-controlled and the default build keeps running.
-#
-# `dep:transport` is the *active* dep brought in by `--features transport`;
-# declaring it as `optional` lets the default build skip the whole transport
-# closure (currently ~250 crates including the quinn tokio QUIC stack).
-transport = ["dep:transport"]
+# Opt-in backend swap: when enabled, the Anthropic and Azure providers' HTTP client uses Ptyktos/transport's
+# rustls + pkarr-aware client instead of reqwest (Phase 4.2 of RFC 0023). The `transport` crate itself is always
+# built, because the dialkey publisher uses it; this flag only selects the client.
+transport = []
 
 [dependencies.transport]
-# Ptyktos/transport — the platform's HTTP-over-rustls + pkarr + native
-# transport client. Path dep (not git) for the same reason relayfold uses
-# a path dep: relayfold's own deps float `hashtrinity` on `branch=main`,
-# which Cargo treats as a distinct source from this crate's pinned
-# `rev=0bcfe0e7`. The existing `[patch]` section below collapses that
-# into the same vendored hashtrinity the rest of the tree already compiles.
-#
-# `default-features = false` + the `features` list below enables only what
-# the Anthropic HTTP client needs (tokio + rustls + tracing via `native`),
-# avoiding the QUIC closure that `runtime-quinn` would pull in. Other
-# transport features (`bind-edge-dns`, `runtime-quinn`) stay off.
+# Ptyktos/transport: the HTTP-over-rustls + pkarr client, dialkey and the pkarr relay client. Only the `native`
+# feature (tokio + rustls + tracing); `runtime-quinn` (the QUIC closure) stays off.
 package = "transport"
-path = "/home/ctown/projects/transport"
-optional = true
+git = "https://github.com/Ptyktos/transport"
 default-features = false
 features = ["native"]
 

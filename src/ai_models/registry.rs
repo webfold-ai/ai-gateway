@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bedrock::runtime::metrics::Registry;
+use biota_metrics::Registry;
 use relayfold::LoadBalance;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ pub struct ModelRegistry {
     /// `relayfold::Backends`, so a single model_type registered against N providers gives
     /// round-robin / weighted / consistent / healthiest selection across them. RFC 0023 §3.1.
     pools: HashMap<String, Arc<ProviderPool>>,
-    /// Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
+    /// `biota_metrics::Registry` — the unified Ptyktos metrics surface
     /// (Phase 2.5 of RFC 0023). Owned here because every handler that talks to a model also
     /// wants to record latency / error counts; carrying the registry on the same struct that
     /// carries the routing primitives means a handler takes only one `State<Arc<ModelRegistry>>`.

@@ -45,7 +45,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use hashtrinity::crypto::{hmac_sha256, sha256};
+use apeiron::map::hashtrinity::crypto::{hmac_sha256, sha256};
 
 use crate::state::AppState;
 
@@ -122,6 +122,13 @@ fn ct_eq_hex(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+/// The master the API-key digests are bound to: `HMAC-SHA256(SHA256(server_secret), "auth/api-key")`. This is the
+/// derivation `kleis::Seal::from_seed(seed).key_for(path)` performs (the seed is hashed to the master, and a path
+/// is bound by an HMAC under it), written out here so the gateway does not need the kleis crate for two calls.
+fn api_key_master(server_secret: &[u8]) -> [u8; 32] {
+    hmac_sha256(&sha256(server_secret), b"auth/api-key")
+}
+
 /// In-memory API key table, indexed by the lowercase hex digest. Lookup is O(1) and a
 /// simple linear scan would be O(n) — for the auth path that matters, this is a hot
 /// loop. Built once at startup from the `api_keys` config array; rotation requires a
@@ -164,7 +171,7 @@ impl ApiKeyTable {
     /// raw key, when HMAC'd under the `kleis::Seal::from_seed` master (path-bound to
     /// `"auth/api-key"`), matches a stored digest. Phase 2.1 slice 2/2.
     pub fn resolve(&self, raw_key: &str, server_secret: &[u8]) -> Option<&Credential> {
-        let master = kleis::Seal::from_seed(server_secret).key_for("auth/api-key");
+        let master = api_key_master(server_secret);
         let tag = hmac_sha256(&master, raw_key.as_bytes());
         let candidate = hex_lower(&tag);
         self.by_digest.get(&candidate)
@@ -218,15 +225,23 @@ pub async fn auth_middleware(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_api_key_master_is_hmac_of_the_hashed_seed_and_the_path() {
+        // computed independently: hmac.new(hashlib.sha256(b"server-secret").digest(), b"auth/api-key", sha256).hexdigest()
+        assert_eq!(hex_lower(&api_key_master(b"server-secret")), "769f6fbae593d75dd7dc411f5205b938bafc344b39f4158a18d9c3a9fff8bc75");
+        assert_ne!(api_key_master(b"server-secret"), api_key_master(b"another-secret"));
+    }
+
     use super::*;
-    use hashtrinity::crypto::rand_bytes;
+    use apeiron::map::hashtrinity::crypto::rand_bytes;
 
     /// Operator flow: pick a 32-byte raw key, compute the digest under the
     /// `kleis::Seal` master (path `"auth/api-key"`), paste the hex into the YAML.
     /// We mirror that computation here.
     fn make_entry(server_secret: &[u8], _tenant: &str) -> (String, String) {
         let raw_key = hex_lower(&rand_bytes(32));
-        let master = kleis::Seal::from_seed(server_secret).key_for("auth/api-key");
+        let master = api_key_master(server_secret);
         let tag = hex_lower(&hmac_sha256(&master, raw_key.as_bytes()));
         (raw_key, tag)
     }
