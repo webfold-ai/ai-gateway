@@ -98,7 +98,7 @@ local-ip-address = "0.6"
 
 # Ptyktos/biota `biota-metrics`: counters, gauges and histograms with labels, rendered as Prometheus text
 # exposition. Replaces `bedrock::runtime::metrics::Registry`. Pin to a rev once Ptyktos/biota#7 is merged.
-biota-metrics = { git = "https://github.com/Ptyktos/biota", branch = "claude/confident-hamilton-u5lcc4", package = "biota-metrics" }
+biota-metrics = { git = "https://github.com/Ptyktos/biota", branch = "main", package = "biota-metrics" }
 # Prompt-injection detection (local rules) + PII detection (a real HTTP consult with pii-svc,
 # `pii-consult` feature) over the incoming chat text — a real gap this workspace had none of
 # (Switchyard/verdict-consult pick a model TIER, they never inspect the request's own content for
