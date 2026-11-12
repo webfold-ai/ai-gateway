@@ -7,8 +7,8 @@
 //! Ported verbatim from `conduit::client` (github.com/Ptyktos/conduit) — hand-copied, not a live
 //! dependency on conduit, same pattern as this crate's `pipelines::switchyard` port.
 
-use hashtrinity::Error;
-use hashtrinity::Table;
+use wirefold::Error;
+use apeiron::map::hashtrinity::Table;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};

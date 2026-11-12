@@ -32,7 +32,7 @@
 
 use super::client::{McpError, McpStdioClient, McpTool};
 use conduit::hooks::{dispatch_federated_with_hooks, HookBus};
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 use serde_json::Value;
 use std::sync::Arc;
 

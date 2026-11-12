@@ -1,8 +1,9 @@
-//! Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface.
+//! `biota_metrics::Registry` — the unified Ptyktos metrics surface.
 //!
 //! Phase 2.5 of RFC 0023. Centralises the metric NAMES + bound choices so every handler
 //! that records to the registry uses the same histogram (a per-provider latency bucket
-//! layout that the fleet-daemon scrape config can discover via `bedrock_metric_*`).
+//! layout). The provider is a `provider` label, not part of the metric name: a provider key such as
+//! `openai-east` is not a legal Prometheus name, and one illegal name fails the whole scrape.
 //!
 //! The registry itself is owned by [`crate::state::AppState`] — cheap to clone (every
 //! field is `Arc`-shared), so this module never owns a registry, only records into
@@ -12,7 +13,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bedrock::runtime::metrics::Registry;
+use biota_metrics::Registry;
 
 /// Standard HTTP-latency bucket layout, in seconds. Matches the fleet-daemon scrape
 /// config's expectations so a single PromQL query can span both surfaces.
@@ -42,23 +43,17 @@ pub fn record_provider_latency(
     elapsed: Duration,
 ) {
     let seconds = elapsed.as_secs_f64();
+    let provider = [("provider", provider_key)];
     registry
-        .histogram(
-            format!("{PROVIDER_LATENCY_METRIC}_{provider_key}"),
-            LATENCY_BUCKETS_SECONDS.to_vec(),
-        )
+        .histogram_with(PROVIDER_LATENCY_METRIC, LATENCY_BUCKETS_SECONDS, &provider)
         .observe(seconds);
-    registry
-        .counter(format!("{PROVIDER_REQUESTS_METRIC}_{provider_key}"))
-        .inc();
+    registry.counter_with(PROVIDER_REQUESTS_METRIC, &provider).inc();
 }
 
 /// Record one failed upstream call. Same name layout as `record_provider_latency`
 /// but increments the error counter instead.
 pub fn record_provider_error(registry: &Arc<Registry>, provider_key: &str) {
-    registry
-        .counter(format!("{PROVIDER_ERRORS_METRIC}_{provider_key}"))
-        .inc();
+    registry.counter_with(PROVIDER_ERRORS_METRIC, &[("provider", provider_key)]).inc();
 }
 
 /// Convenience: one-shot wrapper that observes success or error based on `Result`.
@@ -84,12 +79,16 @@ mod tests {
         record_provider_latency(&registry, "openai-east", Duration::from_millis(120));
         let rendered = registry.render();
         assert!(
-            rendered.contains("ptyktos_provider_request_duration_seconds_openai-east"),
-            "registry output must contain the per-provider latency histogram name; got:\n{rendered}"
+            rendered.contains("ptyktos_provider_request_duration_seconds_count{provider=\"openai-east\"} 1"),
+            "registry output must contain the per-provider latency histogram; got:\n{rendered}"
         );
         assert!(
-            rendered.contains("ptyktos_provider_requests_total_openai-east"),
-            "registry output must contain the per-provider request counter"
+            rendered.contains("ptyktos_provider_requests_total{provider=\"openai-east\"} 1"),
+            "registry output must contain the per-provider request counter; got:\n{rendered}"
+        );
+        assert!(
+            rendered.lines().filter(|l| !l.starts_with('#')).all(|l| l.split(['{', ' ']).next().is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'))),
+            "every metric name must be legal Prometheus; got:\n{rendered}"
         );
     }
 
@@ -98,8 +97,8 @@ mod tests {
         let registry = Arc::new(Registry::new());
         record_provider_error(&registry, "openai-west");
         let rendered = registry.render();
-        assert!(rendered.contains("ptyktos_provider_errors_total_openai-west"));
-        assert!(!rendered.contains("ptyktos_provider_request_duration_seconds_openai-west"));
+        assert!(rendered.contains("ptyktos_provider_errors_total{provider=\"openai-west\"} 1"));
+        assert!(!rendered.contains("ptyktos_provider_request_duration_seconds"));
     }
 
     #[test]
@@ -109,9 +108,8 @@ mod tests {
         let rendered = registry.render();
         // The 0.25s bucket must be present (we observed 0.25s exactly) and have count 1.
         assert!(
-            rendered.contains("ptyktos_provider_request_duration_seconds_openai-n_bucket")
-                || rendered.contains("le=\"0.25\""),
-            "histogram should expose bucket lines; got:\n{rendered}"
+            rendered.contains("ptyktos_provider_request_duration_seconds_bucket{provider=\"openai-n\",le=\"0.25\"} 1"),
+            "the 0.25 bucket is inclusive, so it holds the 0.25s observation; got:\n{rendered}"
         );
     }
 }

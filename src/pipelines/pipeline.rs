@@ -21,7 +21,7 @@ use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
 use crate::types::ProviderType;
 
-use bedrock::runtime::metrics::Registry;
+use biota_metrics::Registry;
 use conduit::hooks::{HookBus, HookSink};
 use relayfold::LoadBalance;
 use crate::{

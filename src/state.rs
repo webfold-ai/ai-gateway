@@ -5,7 +5,7 @@ use crate::config::models::GatewayConfig;
 use crate::providers::registry::ProviderRegistry;
 use anyhow::{Context, Result};
 use axum::{Router, body::Body, extract::Request};
-use bedrock::runtime::metrics::Registry;
+use biota_metrics::Registry;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use tower::ServiceExt;
@@ -57,7 +57,7 @@ impl InnerAppState {
 pub struct AppState {
     inner: Arc<RwLock<InnerAppState>>,
     current_router: Arc<RwLock<Arc<Router>>>,
-    /// Ptyktos/bedrock `runtime::metrics::Registry` — the unified Ptyktos metrics surface
+    /// `biota_metrics::Registry` — the unified Ptyktos metrics surface
     /// (counter / gauge / histogram, Prometheus text exposition) that fleet-daemon also uses.
     /// Exposed alongside axum-prometheus on `/metrics` so HTTP-level metrics from
     /// axum-prometheus and application-level metrics (chat completions, tokens,
