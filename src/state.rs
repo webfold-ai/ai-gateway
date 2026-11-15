@@ -1,5 +1,5 @@
-use crate::auth::ApiKeyTable;
 use crate::ai_models::registry::ModelRegistry;
+use crate::auth::ApiKeyTable;
 use crate::config::hash::calculate_config_hash;
 use crate::config::models::GatewayConfig;
 use crate::providers::registry::ProviderRegistry;
@@ -75,6 +75,9 @@ pub struct AppState {
     /// [`Self::api_keys`] so the per-request middleware doesn't have to do
     /// secret→key derivation on every call.
     pub api_keys_secret: Vec<u8>,
+    /// Private bearer used only by the trusted platform proxy. When configured, the
+    /// proxy may present it together with a verified `x-ptyktos-tenant` header.
+    pub platform_token: Option<String>,
 }
 
 impl AppState {
@@ -92,6 +95,10 @@ impl AppState {
             &server_secret,
         ));
         let api_keys_secret = crate::auth::derive_hmac_key(&server_secret);
+        let platform_token = std::env::var("AI_GATEWAY_PLATFORM_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
 
         let inner_app_state = InnerAppState::new(initial_config, app_metrics.clone())
             .context("Failed to create initial InnerAppState")?;
@@ -109,6 +116,7 @@ impl AppState {
             app_metrics,
             api_keys,
             api_keys_secret,
+            platform_token,
         })
     }
 

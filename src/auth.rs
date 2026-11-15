@@ -39,13 +39,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use apeiron::map::hashtrinity::crypto::{hmac_sha256, sha256};
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
     middleware::Next,
     response::Response,
 };
-use apeiron::map::hashtrinity::crypto::{hmac_sha256, sha256};
 
 use crate::state::AppState;
 
@@ -89,6 +89,16 @@ fn bearer_from_headers(headers: &HeaderMap) -> Option<&str> {
         return None;
     }
     Some(&value[prefix.len()..])
+}
+
+/// Tenant values accepted from the trusted platform proxy. This is deliberately narrower than
+/// an arbitrary header: no whitespace, controls, slashes, or URL syntax.
+fn valid_platform_tenant(tenant: &str) -> bool {
+    !tenant.is_empty()
+        && tenant.len() <= 128
+        && tenant
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 }
 
 /// Hex-encode a 32-byte HMAC tag. Lowercase, no separator. Matches the format produced
@@ -191,15 +201,18 @@ impl ApiKeyTable {
 #[derive(Clone, Debug)]
 pub struct AuthedCredential(pub Credential);
 
-/// Axum middleware: extract `Authorization: Bearer <key>`, validate via the [`ApiKeyTable`],
-/// attach the resolved [`Credential`] to the request extensions. On missing / malformed /
-/// unknown key: respond 401 immediately without invoking the inner service.
+/// Resolve the caller and attach its verified tenant to the request.
 ///
-/// Path-scoped: only `/api/v1/*` paths require auth. `/health`, `/metrics`, and
-/// `/api-docs/openapi.json` are operator surfaces (scrapers / health probes / OpenAPI
-/// consumers) and bypass auth deliberately. The path check lives in the middleware
-/// because the existing `/api/v1` nested service forwards to a `Router<()>` and
-/// can't take a per-route layer.
+/// The gateway has two supported authentication modes:
+///
+/// * `API_KEY_SERVER_SECRET` + the YAML `api_keys` table: a raw key is HMAC-resolved
+///   to its configured tenant and optional model allowlist.
+/// * `AI_GATEWAY_PLATFORM_TOKEN`: the trusted platform proxy presents this private
+///   bearer and the verified tenant in `x-ptyktos-tenant`. The tenant is accepted only
+///   for this mode; it is never trusted from an ordinary API-key request.
+///
+/// Both modes fail closed. `/health`, `/metrics`, and `/api-docs/openapi.json` remain
+/// operator surfaces and bypass authentication.
 pub async fn auth_middleware(
     State(state): State<Arc<AppState>>,
     mut request: Request,
@@ -210,16 +223,35 @@ pub async fn auth_middleware(
     }
 
     let raw_key = bearer_from_headers(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let credential = if state
+        .platform_token
+        .as_deref()
+        .is_some_and(|expected| ct_eq_hex(expected, raw_key))
+    {
+        let tenant = request
+            .headers()
+            .get("x-ptyktos-tenant")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|tenant| valid_platform_tenant(tenant))
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        Credential {
+            tenant_id: tenant.to_string(),
+            allowed_models: None,
+        }
+    } else {
+        // Per-request HMAC of the raw key. The server secret lives in
+        // `AppState.api_keys_secret`; this is one HMAC plus one hashmap lookup.
+        state
+            .api_keys
+            .resolve(raw_key, &state.api_keys_secret)
+            .ok_or(StatusCode::UNAUTHORIZED)?
+            .clone()
+    };
 
-    // Per-request HMAC of the raw key. The server secret lives in `AppState.api_keys_secret`
-    // (computed once at startup from the env var); we read it through the table's closure
-    // here so the per-request work is just one HMAC + one hashmap lookup.
-    let credential = state
-        .api_keys
-        .resolve(raw_key, &state.api_keys_secret)
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-
-    request.extensions_mut().insert(AuthedCredential(credential.clone()));
+    request
+        .extensions_mut()
+        .insert(AuthedCredential(credential));
     Ok(next.run(request).await)
 }
 
@@ -229,8 +261,14 @@ mod tests {
     #[test]
     fn the_api_key_master_is_hmac_of_the_hashed_seed_and_the_path() {
         // computed independently: hmac.new(hashlib.sha256(b"server-secret").digest(), b"auth/api-key", sha256).hexdigest()
-        assert_eq!(hex_lower(&api_key_master(b"server-secret")), "769f6fbae593d75dd7dc411f5205b938bafc344b39f4158a18d9c3a9fff8bc75");
-        assert_ne!(api_key_master(b"server-secret"), api_key_master(b"another-secret"));
+        assert_eq!(
+            hex_lower(&api_key_master(b"server-secret")),
+            "769f6fbae593d75dd7dc411f5205b938bafc344b39f4158a18d9c3a9fff8bc75"
+        );
+        assert_ne!(
+            api_key_master(b"server-secret"),
+            api_key_master(b"another-secret")
+        );
     }
 
     use super::*;
@@ -257,7 +295,9 @@ mod tests {
         };
         let table = ApiKeyTable::from_config(&[entry], &hex_lower(server_secret));
 
-        let cred = table.resolve(&raw_key, server_secret).expect("valid key resolves");
+        let cred = table
+            .resolve(&raw_key, server_secret)
+            .expect("valid key resolves");
         assert_eq!(cred.tenant_id, "tenant-a");
     }
 
@@ -286,8 +326,19 @@ mod tests {
             allowed_models: None,
         };
         let table = ApiKeyTable::from_config(&[entry], &hex_lower(server_secret_a));
-        assert!(table.resolve(&raw_key, server_secret_b).is_none(),
-            "a digest computed under secret A must not match under secret B");
+        assert!(
+            table.resolve(&raw_key, server_secret_b).is_none(),
+            "a digest computed under secret A must not match under secret B"
+        );
+    }
+
+    #[test]
+    fn the_platform_tenant_header_accepts_only_a_valid_verified_tenant() {
+        assert!(valid_platform_tenant("tenant-a"));
+        assert!(valid_platform_tenant("acme:eu-1"));
+        assert!(!valid_platform_tenant("bad tenant"));
+        assert!(!valid_platform_tenant("tenant/other"));
+        assert!(!valid_platform_tenant(""));
     }
 
     #[test]
@@ -301,7 +352,9 @@ mod tests {
             allowed_models: None,
         };
         let table = ApiKeyTable::from_config(&[entry], &hex_lower(server_secret));
-        let cred = table.resolve(&raw_key, server_secret).expect("uppercase digest still matches");
+        let cred = table
+            .resolve(&raw_key, server_secret)
+            .expect("uppercase digest still matches");
         assert_eq!(cred.tenant_id, "tenant-a");
     }
 }
