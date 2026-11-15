@@ -5,25 +5,22 @@ use crate::models::content::ChatMessageContent;
 use crate::models::embeddings::EmbeddingsRequest;
 use crate::models::streaming::ChatCompletionChunk;
 use crate::pipelines::headroom_compress::{
-    build_pipeline, headroom_compress_middleware, HeadroomCompressConfig,
+    HeadroomCompressConfig, build_pipeline, headroom_compress_middleware,
 };
 use crate::pipelines::otel::OtelTracer;
-use crate::pipelines::rtk_filter::{rtk_filter_middleware, FilterLevel, Language, RtkFilterConfig};
+use crate::pipelines::rtk_filter::{FilterLevel, Language, RtkFilterConfig, rtk_filter_middleware};
 use crate::pipelines::spend_ledger::{
-    spend_ledger_middleware, spend_routes, SpendLedger, SpendLedgerConfig,
+    SpendLedger, SpendLedgerConfig, spend_ledger_middleware, spend_routes,
 };
 use crate::pipelines::switchyard::{
-    verdict_consult, verdict_gate_of, Destination, Endpoint, Need, Role, Strategy, Switchyard,
-    Tier, VerdictGate,
+    Destination, Endpoint, Need, Role, Strategy, Switchyard, Tier, VerdictGate, verdict_consult,
+    verdict_gate_of,
 };
-use crate::pipelines::telos_gate::{build_engine, telos_gate_middleware, TelosGateConfig};
+use crate::pipelines::telos_gate::{TelosGateConfig, build_engine, telos_gate_middleware};
 use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
 use crate::types::ProviderType;
 
-use biota_metrics::Registry;
-use conduit::hooks::{HookBus, HookSink};
-use relayfold::LoadBalance;
 use crate::{
     ai_models::registry::ModelRegistry,
     config::models::{Pipeline, PluginConfig},
@@ -34,13 +31,16 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::response::sse::{Event, KeepAlive};
 use axum::response::{IntoResponse, Sse};
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
-    Json, Router,
 };
+use biota_metrics::Registry;
+use conduit::hooks::{HookBus, HookSink};
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
+use relayfold::LoadBalance;
 use reqwest_streams::error::StreamBodyError;
 use std::sync::Arc;
 
@@ -265,6 +265,7 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
     if let Some(PluginConfig::SpendLedger {
         limit_cents,
         cost_cents_per_1k_tokens,
+        currency,
     }) = pipeline
         .plugins
         .iter()
@@ -274,6 +275,7 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
         let ledger = SpendLedger::new(SpendLedgerConfig {
             limit_cents,
             cost_cents_per_1k_tokens,
+            currency,
         });
         router = router.merge(spend_routes(ledger.clone()));
         router = router.layer(axum::middleware::from_fn(
@@ -664,7 +666,7 @@ mod tests {
     };
     use async_trait::async_trait;
     use axum::{
-        body::{to_bytes, Body},
+        body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
     use serde_json;
@@ -777,7 +779,9 @@ mod tests {
     async fn test_models_endpoint() {
         let provider_registry = create_test_provider_registry();
         let model_configs = create_model_configs(vec!["test-model"]);
-        let model_registry = ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap();
+        let model_registry =
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap();
         let pipeline = create_test_pipeline(vec!["test-model"]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -827,8 +831,10 @@ mod tests {
             },
         ];
 
-        let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
+        let model_registry = Arc::new(
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap(),
+        );
         let pipeline = create_test_pipeline(vec!["test-model-1", "test-model-2"]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -850,8 +856,10 @@ mod tests {
     async fn test_models_endpoint_empty_models() {
         let provider_registry = create_test_provider_registry();
         let model_configs = create_model_configs(vec![]);
-        let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
+        let model_registry = Arc::new(
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap(),
+        );
         let pipeline = create_test_pipeline(vec![]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -868,8 +876,10 @@ mod tests {
         let provider_registry = create_test_provider_registry();
         let model_configs =
             create_model_configs(vec!["test-model-1", "test-model-2", "test-model-3"]);
-        let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
+        let model_registry = Arc::new(
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap(),
+        );
         let pipeline = create_test_pipeline(vec!["test-model-1", "test-model-3"]); // Only include 2 of 3 models
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -984,8 +994,12 @@ mod tests {
             params: HashMap::new(),
         }];
 
-        let model_registry =
-            ModelRegistry::new(&model_configs, Arc::new(provider_registry), Arc::new(Registry::new())).unwrap();
+        let model_registry = ModelRegistry::new(
+            &model_configs,
+            Arc::new(provider_registry),
+            Arc::new(Registry::new()),
+        )
+        .unwrap();
 
         let pipeline = Pipeline {
             name: "test".to_string(),
@@ -1017,8 +1031,12 @@ mod tests {
             params: HashMap::new(),
         }];
 
-        let model_registry =
-            ModelRegistry::new(&model_configs, Arc::new(provider_registry), Arc::new(Registry::new())).unwrap();
+        let model_registry = ModelRegistry::new(
+            &model_configs,
+            Arc::new(provider_registry),
+            Arc::new(Registry::new()),
+        )
+        .unwrap();
 
         let pipeline = Pipeline {
             name: "test".to_string(),

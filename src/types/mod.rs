@@ -16,6 +16,10 @@ fn default_log_level_core() -> String {
     "warning".to_string()
 }
 
+fn default_cost_currency() -> String {
+    "USD".to_string()
+}
+
 /// Enum representing the type of LLM provider.
 #[derive(Serialize, Deserialize, Debug, ToSchema, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -175,7 +179,9 @@ pub enum PluginConfig {
     /// `GET /tools` (list) and `POST /tools/call` (dispatch). Ported from conduit's
     /// `federation`/`client` modules — see `pipelines::tools` for the mechanics. Upstreams spawn
     /// lazily on first request, not at pipeline-build time.
-    ToolFederation { servers: Vec<ToolServerConfig> },
+    ToolFederation {
+        servers: Vec<ToolServerConfig>,
+    },
     /// Compress the last message's content via `headroom-core` before the request reaches the
     /// model — real Cargo dependency, not a port (see `Cargo.toml`). Applied router-wide, same
     /// as `TelosGate`.
@@ -199,6 +205,8 @@ pub enum PluginConfig {
     SpendLedger {
         limit_cents: u64,
         cost_cents_per_1k_tokens: u64,
+        #[serde(default = "default_cost_currency")]
+        currency: String,
     },
 }
 
