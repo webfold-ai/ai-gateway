@@ -64,8 +64,10 @@ impl SpendLedger {
     /// Decimal currency amount for one request. The configured price is in cents per 1,000
     /// tokens; keep six decimal places so a small but non-zero request is not rounded to zero.
     fn amount_for_tokens(&self, total_tokens: u32) -> String {
-        let micros =
-            (u64::from(total_tokens) * self.config.cost_cents_per_1k_tokens * 1_000_000) / 1_000;
+        // `cost_cents_per_1k_tokens` is cents per 1,000 tokens. One cent is
+        // 0.01 currency units, so the amount per token is
+        // `cost_cents_per_1k_tokens / 100_000` currency units.
+        let micros = u64::from(total_tokens) * self.config.cost_cents_per_1k_tokens * 10;
         format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000)
     }
 }
@@ -210,8 +212,8 @@ mod tests {
             cost_cents_per_1k_tokens: 10,
             currency: "USD".into(),
         });
-        assert_eq!(ledger.amount_for_tokens(18), "0.180000");
-        assert_eq!(ledger.amount_for_tokens(1_000), "10.000000");
+        assert_eq!(ledger.amount_for_tokens(18), "0.001800");
+        assert_eq!(ledger.amount_for_tokens(1_000), "0.100000");
     }
 }
 
