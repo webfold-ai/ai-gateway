@@ -260,7 +260,7 @@ async fn main() -> anyhow::Result<()> {
     // fleet-daemon-style probes can discover /metrics, /health, and
     // /api/v1/chat/completions via pkarr/pkarr-relay. Mirrors the
     // fleet-daemon::publish_dialkey pattern verbatim.
-    crate::dialkey_publish::spawn(&gateway_bind_address);
+    hub_lib::dialkey_publish::spawn(&gateway_bind_address);
 
     // Start servers based on mode
     match management_router_opt {
