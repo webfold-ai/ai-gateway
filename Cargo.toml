@@ -84,7 +84,7 @@ wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "c03062ef886f
 # own account, from a different Cargo source than this one was, so that copy was never
 # de-duplicated by this dependency anyway; removing it is a net simplification, not a
 # functional change.
-guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
+guardfold = { git = "https://github.com/webfold-ai/guardfold", rev = "dea1441ae3b8de0dab74ede554c573cb3b1d462b", features = ["verdict-consult"] }
 
 # Ptyktos/relayfold: upstream selection, load balancing and health for the provider pool (RFC 0023 section 3.1).
 relayfold = { git = "https://github.com/Ptyktos/relayfold", package = "relayfold" }
@@ -111,7 +111,9 @@ sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", branch = "main
 
 # Real dependency, not a port: headroom-core is already a mature Rust `[lib]` crate
 # (github.com/headroomlabs-ai/headroom), not a Python library needing translation.
-# Our fork (github.com/Ptyktos/headroom): upstream compiles rusqlite unconditionally
+# 2026-11-17: our fork Ptyktos/headroom (rev 356f80b) no longer exists, so this points at upstream.
+# The fork's reason (below) is kept for history; if the sqlite `links` clash returns, gate headroom.
+# Our former fork (github.com/Ptyktos/headroom): upstream compiles rusqlite unconditionally
 # as its CCR-backend default, which conflicts with sqlx-sqlite's own native sqlite3
 # link (Cargo's `links` key allows only one such crate per graph). The fork makes
 # that backend an opt-in `sqlite` feature (off here); headroom_compress.rs only ever
@@ -123,7 +125,7 @@ sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", branch = "main
 # LogCompressor/SearchCompressor and the whole CompressionPipeline orchestrator are NOT gated
 # on `ml` -- only `kompress` (semantic dedup) and Magika detection are. Flip to
 # `default-features = true` (or add `features = ["ml"]`) later if the semantic path is wanted.
-headroom-core = { git = "https://github.com/Ptyktos/headroom.git", rev = "356f80b587e08f2a69aa4fc658ea32f8b5ee5242", default-features = false }
+headroom-core = { git = "https://github.com/headroomlabs-ai/headroom.git", rev = "18067b1d19f6606bae3b4d6b50efeeaa48dc477e", default-features = false }
 
 # Ptyktos/conduit: resource/context aggregation middleware (MCP client + federation, the hooks surface used by
 # pipelines::tools::federation::call_federated_with_hooks).
