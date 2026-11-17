@@ -13,8 +13,8 @@ use crate::pipelines::spend_ledger::{
     SpendLedger, SpendLedgerConfig, spend_ledger_middleware, spend_routes,
 };
 use crate::pipelines::switchyard::{
-    Destination, Endpoint, Need, Role, Strategy, Switchyard, Tier, VerdictGate, verdict_consult,
-    verdict_gate_of,
+    Destination, Endpoint, Need, Role, Strategy, Switchyard, Tier, VerdictGate,
+    verdict_consult_with_timeout, verdict_gate_of,
 };
 use crate::pipelines::telos_gate::{TelosGateConfig, build_engine, telos_gate_middleware};
 use crate::pipelines::tools::tool_routes;
@@ -488,15 +488,39 @@ async fn switchyard_chat_completions(
     // downgrade; `Flagged`/`Deopt` are a second, independent low-confidence signal, and the
     // rule this whole tier module states everywhere else applies here too: escalate, never
     // guess. See `switchyard::consult`.
+    // The consult is a blocking HTTP call (guardfold uses reqwest::blocking): run it off the async
+    // executor, or tokio panics on the blocking client. VERDICT_TIMEOUT_MS sets its deadline
+    // (default 300 ms); a model-backed verdict service needs more, otherwise it always fails open.
+    let mut verdict_label = "none";
     if let Some(url) = verdict_url.as_deref() {
-        if let Some(verdict) = verdict_consult(url, &text) {
+        let timeout = std::time::Duration::from_millis(
+            std::env::var("VERDICT_TIMEOUT_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(guardfold::verdict_consult::DEFAULT_TIMEOUT_MS),
+        );
+        let (url_owned, text_owned) = (url.to_string(), text.clone());
+        let consulted = tokio::task::spawn_blocking(move || {
+            verdict_consult_with_timeout(&url_owned, &text_owned, timeout)
+        })
+        .await
+        .ok()
+        .flatten();
+        if consulted.is_none() {
+            verdict_label = "unavailable";
+        }
+        if let Some(verdict) = consulted {
             match verdict_gate_of(&verdict) {
-                VerdictGate::Serve => tracing::info!(verdict = "certain", "verdict consult"),
+                VerdictGate::Serve => {
+                    verdict_label = "serve";
+                    tracing::info!(verdict = "certain", "verdict consult")
+                }
                 VerdictGate::Flagged => {
                     tracing::info!(
                         verdict = "flagged",
                         "verdict consult, floor raised to medium"
                     );
+                    verdict_label = "flagged";
                     need = need.at_least(Tier::Medium);
                 }
                 VerdictGate::Deopt => {
@@ -504,14 +528,15 @@ async fn switchyard_chat_completions(
                         verdict = "deopt",
                         "verdict consult, floor raised to frontier"
                     );
+                    verdict_label = "deopt";
                     need = need.at_least(Tier::Frontier);
                 }
             }
         }
     }
 
-    let model_key = match switchyard.route(&need) {
-        Destination::Model { endpoint, .. } => endpoint.name,
+    let (model_key, route_why) = match switchyard.route(&need) {
+        Destination::Model { endpoint, why } => (endpoint.name, why),
         Destination::Refused { reason } => {
             tracer.log_error(reason.clone());
             eprintln!("switchyard refused: {reason}");
@@ -551,6 +576,15 @@ async fn switchyard_chat_completions(
         .get(&picked_model_key)
         .ok_or(StatusCode::NOT_FOUND)?;
     tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
+    // One structured line per routed request: the decision log the distillation loop trains on.
+    tracing::info!(
+        target: "gateway_decision",
+        model = %picked_model_key,
+        why = route_why,
+        verdict = verdict_label,
+        text = %text,
+        "routed"
+    );
 
     let response = model.chat_completions(payload).await.inspect_err(|e| {
         eprintln!("Chat completion error for model {model_key}: {e:?}");
@@ -562,6 +596,7 @@ async fn switchyard_chat_completions(
         tracer.log_success(&completion);
         let mut resp = Json(completion).into_response();
         inject_provider_header(&mut resp, &provider_type);
+        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why);
         return Ok(resp);
     }
 
@@ -570,10 +605,32 @@ async fn switchyard_chat_completions(
             .keep_alive(KeepAlive::default())
             .into_response();
         inject_provider_header(&mut resp, &provider_type);
+        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why);
         return Ok(resp);
     }
 
     Err(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Make the routing decision visible to the caller: which registered model served the request
+/// why the switchyard chose that tier (`x-gateway-route-why`, guard admission or escalation)
+/// and what the verdict consult said (`serve`/`flagged`/`deopt`, `unavailable` when the consult
+/// failed open, `none` when no VERDICT_URL is set).
+fn inject_route_headers(
+    resp: &mut axum::response::Response,
+    model_key: &str,
+    verdict: &str,
+    why: &str,
+) {
+    if let Ok(v) = axum::http::HeaderValue::from_str(why) {
+        resp.headers_mut().insert("x-gateway-route-why", v);
+    }
+    if let Ok(v) = axum::http::HeaderValue::from_str(model_key) {
+        resp.headers_mut().insert("x-gateway-model", v);
+    }
+    if let Ok(v) = axum::http::HeaderValue::from_str(verdict) {
+        resp.headers_mut().insert("x-gateway-verdict", v);
+    }
 }
 
 pub async fn completions(

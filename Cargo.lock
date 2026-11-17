@@ -3078,10 +3078,10 @@ dependencies = [
 [[package]]
 name = "guardfold"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/guardfold#e8125d937bcc407852920b328b3c02dd262354e0"
+source = "git+https://github.com/Ptyktos/guardfold#28a6048a3aac83e3f758a7234a475016bdcad0da"
 dependencies = [
- "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
  "reqwest 0.12.28",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272)",
 ]
 
 [[package]]
@@ -3781,7 +3781,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -6281,7 +6281,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls 0.23.45",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.20",
  "tokio",
  "tracing",
@@ -6319,7 +6319,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -9046,7 +9046,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand 2.5.0",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

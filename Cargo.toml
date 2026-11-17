@@ -84,6 +84,8 @@ wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "c03062ef886f
 # own account, from a different Cargo source than this one was, so that copy was never
 # de-duplicated by this dependency anyway; removing it is a net simplification, not a
 # functional change.
+# Unpinned in the manifest on purpose: another dependency names the same Ptyktos/guardfold source, so one
+# source keeps one guardfold in the graph; Cargo.lock pins it (>= 28a6048: wirefold consult, configurable deadline).
 guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
 
 # Ptyktos/relayfold: upstream selection, load balancing and health for the provider pool (RFC 0023 section 3.1).
