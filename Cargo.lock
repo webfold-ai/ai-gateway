@@ -1705,7 +1705,7 @@ dependencies = [
  "ed25519-compact",
  "futures-util",
  "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/hashtrinity?rev=2c36b995c82c073c71df7c28b14c62665d62cbf0)",
- "kleis 0.1.0 (git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16)",
+ "kleis",
  "operately-sdk",
  "oxc",
  "ptyktos-redact",
@@ -4361,11 +4361,6 @@ version = "0.1.0"
 source = "git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
 
 [[package]]
-name = "kleis"
-version = "0.1.0"
-source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
-
-[[package]]
 name = "kv-log-macro"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4676,7 +4671,7 @@ version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
 dependencies = [
  "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
- "kleis 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd)",
+ "kleis",
  "pii-core",
  "sangsec 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?branch=main)",
  "serde_json",
@@ -10961,11 +10956,3 @@ dependencies = [
  "log",
  "simd-adler32",
 ]
-
-[[patch.unused]]
-name = "guardfold"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "modelfold"
-version = "0.1.0"

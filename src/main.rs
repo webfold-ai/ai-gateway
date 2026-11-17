@@ -247,7 +247,10 @@ async fn main() -> anyhow::Result<()> {
 
     // Get port configurations
     let gateway_port = std::env::var("PORT").unwrap_or_else(|_| DEFAULT_PORT.to_string());
-    let gateway_bind_address = format!("0.0.0.0:{gateway_port}");
+    // HUB_BIND_HOST (default 0.0.0.0, unchanged): set 127.0.0.1 to keep the gateway on loopback
+    // (the /v1 routes are not behind the API-key middleware, which only guards /api/v1).
+    let bind_host = std::env::var("HUB_BIND_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let gateway_bind_address = format!("{bind_host}:{gateway_port}");
 
     info!("Starting LLM Gateway server on {}", gateway_bind_address);
     let gateway_listener = tokio::net::TcpListener::bind(&gateway_bind_address)
@@ -268,7 +271,7 @@ async fn main() -> anyhow::Result<()> {
             // Database mode - start both servers
             let management_port = std::env::var("MANAGEMENT_PORT")
                 .unwrap_or_else(|_| DEFAULT_MANAGEMENT_PORT.to_string());
-            let management_bind_address = format!("0.0.0.0:{management_port}");
+            let management_bind_address = format!("{bind_host}:{management_port}");
 
             info!(
                 "Starting Management API server on {}",

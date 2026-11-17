@@ -31,6 +31,14 @@ pub const DEFAULT_DIALKEY: &str = "ai-gateway";
 
 /// Spawn the dialkey publish. Mirrors `fleet-daemon::publish_dialkey`.
 pub fn spawn(bind: &str) {
+    // A loopback gateway has nothing to announce, and publishing would put this host's LAN IP in a
+    // public relay. AI_GATEWAY_DIALKEY_PUBLISH=0 also turns it off explicitly.
+    if bind.starts_with("127.") || bind.starts_with("[::1]")
+        || env::var("AI_GATEWAY_DIALKEY_PUBLISH").is_ok_and(|v| v == "0")
+    {
+        info!("dialkey publish skipped (loopback bind or AI_GATEWAY_DIALKEY_PUBLISH=0)");
+        return;
+    }
     let bind = bind.to_owned();
     let dialkey_name =
         env::var("AI_GATEWAY_DIALKEY").unwrap_or_else(|_| DEFAULT_DIALKEY.to_owned());
