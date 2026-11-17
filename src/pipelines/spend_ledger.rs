@@ -12,13 +12,13 @@
 use crate::models::chat::ChatCompletion;
 use crate::pipelines::quota::{self, Decision, Op, State};
 use axum::{
+    Json, Router,
     body::Body,
     extract::Request,
     http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
-    Json, Router,
 };
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 pub struct SpendLedgerConfig {
     pub limit_cents: u64,
     pub cost_cents_per_1k_tokens: u64,
+    pub currency: String,
 }
 
 struct LedgerState {
@@ -58,6 +59,16 @@ impl SpendLedger {
 
     fn cost_for_tokens(&self, total_tokens: u32) -> u64 {
         (u64::from(total_tokens) * self.config.cost_cents_per_1k_tokens) / 1000
+    }
+
+    /// Decimal currency amount for one request. The configured price is in cents per 1,000
+    /// tokens; keep six decimal places so a small but non-zero request is not rounded to zero.
+    fn amount_for_tokens(&self, total_tokens: u32) -> String {
+        // `cost_cents_per_1k_tokens` is cents per 1,000 tokens. One cent is
+        // 0.01 currency units, so the amount per token is
+        // `cost_cents_per_1k_tokens / 100_000` currency units.
+        let micros = u64::from(total_tokens) * self.config.cost_cents_per_1k_tokens * 10;
+        format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000)
     }
 }
 
@@ -135,9 +146,17 @@ pub async fn spend_ledger_middleware(
         }
     };
 
+    let mut parts = parts;
     if parts.status.is_success() {
         if let Ok(completion) = serde_json::from_slice::<ChatCompletion>(&bytes) {
             let cost = ledger.cost_for_tokens(completion.usage.total_tokens);
+            let amount = ledger.amount_for_tokens(completion.usage.total_tokens);
+            if let Ok(value) = axum::http::HeaderValue::from_str(&amount) {
+                parts.headers.insert("x-webfold-cost-amount", value);
+            }
+            if let Ok(value) = axum::http::HeaderValue::from_str(&ledger.config.currency) {
+                parts.headers.insert("x-webfold-cost-currency", value);
+            }
             let decision = {
                 let mut guard = ledger
                     .state
@@ -180,6 +199,22 @@ pub async fn spend_ledger_middleware(
     }
 
     Response::from_parts(parts, Body::from(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_request_amount_keeps_sub_cent_precision() {
+        let ledger = SpendLedger::new(SpendLedgerConfig {
+            limit_cents: 100,
+            cost_cents_per_1k_tokens: 10,
+            currency: "USD".into(),
+        });
+        assert_eq!(ledger.amount_for_tokens(18), "0.001800");
+        assert_eq!(ledger.amount_for_tokens(1_000), "0.100000");
+    }
 }
 
 fn void_pending(ledger: &SpendLedger) {

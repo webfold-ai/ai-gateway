@@ -5,25 +5,22 @@ use crate::models::content::ChatMessageContent;
 use crate::models::embeddings::EmbeddingsRequest;
 use crate::models::streaming::ChatCompletionChunk;
 use crate::pipelines::headroom_compress::{
-    build_pipeline, headroom_compress_middleware, HeadroomCompressConfig,
+    HeadroomCompressConfig, build_pipeline, headroom_compress_middleware,
 };
 use crate::pipelines::otel::OtelTracer;
-use crate::pipelines::rtk_filter::{rtk_filter_middleware, FilterLevel, Language, RtkFilterConfig};
+use crate::pipelines::rtk_filter::{FilterLevel, Language, RtkFilterConfig, rtk_filter_middleware};
 use crate::pipelines::spend_ledger::{
-    spend_ledger_middleware, spend_routes, SpendLedger, SpendLedgerConfig,
+    SpendLedger, SpendLedgerConfig, spend_ledger_middleware, spend_routes,
 };
 use crate::pipelines::switchyard::{
-    verdict_consult, verdict_gate_of, Destination, Endpoint, Need, Role, Strategy, Switchyard,
-    Tier, VerdictGate,
+    Destination, Endpoint, Need, Role, Strategy, Switchyard, Tier, VerdictGate,
+    verdict_consult_with_timeout, verdict_gate_of,
 };
-use crate::pipelines::telos_gate::{build_engine, telos_gate_middleware, TelosGateConfig};
+use crate::pipelines::telos_gate::{TelosGateConfig, build_engine, telos_gate_middleware};
 use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
 use crate::types::ProviderType;
 
-use biota_metrics::Registry;
-use conduit::hooks::{HookBus, HookSink};
-use relayfold::LoadBalance;
 use crate::{
     ai_models::registry::ModelRegistry,
     config::models::{Pipeline, PluginConfig},
@@ -34,13 +31,16 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::response::sse::{Event, KeepAlive};
 use axum::response::{IntoResponse, Sse};
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
-    Json, Router,
 };
+use biota_metrics::Registry;
+use conduit::hooks::{HookBus, HookSink};
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
+use relayfold::LoadBalance;
 use reqwest_streams::error::StreamBodyError;
 use std::sync::Arc;
 
@@ -123,6 +123,13 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                     // unset means "local injection detection only," never a hard dependency on a
                     // running pii-svc instance.
                     let pii_svc_url = std::env::var("PII_SVC_URL").ok().map(Arc::<str>::from);
+                    // Durable decision log (iotaDB RESP face); unset = off.
+                    if let Ok(addr) = std::env::var("IOTADB_RESP_ADDR") {
+                        match crate::pipelines::decision_log::current_seq(&addr) {
+                            Ok(seq) => tracing::info!(addr = %addr, prior_decisions = seq, "decision log resumed from iotaDB"),
+                            Err(e) => tracing::warn!(addr = %addr, error = %e, "decision log: iotaDB unreachable at startup (fail-open)"),
+                        }
+                    }
                     router.route(
                         "/chat/completions",
                         post(move |state, payload| {
@@ -265,6 +272,7 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
     if let Some(PluginConfig::SpendLedger {
         limit_cents,
         cost_cents_per_1k_tokens,
+        currency,
     }) = pipeline
         .plugins
         .iter()
@@ -274,6 +282,7 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
         let ledger = SpendLedger::new(SpendLedgerConfig {
             limit_cents,
             cost_cents_per_1k_tokens,
+            currency,
         });
         router = router.merge(spend_routes(ledger.clone()));
         router = router.layer(axum::middleware::from_fn(
@@ -486,15 +495,39 @@ async fn switchyard_chat_completions(
     // downgrade; `Flagged`/`Deopt` are a second, independent low-confidence signal, and the
     // rule this whole tier module states everywhere else applies here too: escalate, never
     // guess. See `switchyard::consult`.
+    // The consult is a blocking HTTP call (guardfold uses reqwest::blocking): run it off the async
+    // executor, or tokio panics on the blocking client. VERDICT_TIMEOUT_MS sets its deadline
+    // (default 300 ms); a model-backed verdict service needs more, otherwise it always fails open.
+    let mut verdict_label = "none";
     if let Some(url) = verdict_url.as_deref() {
-        if let Some(verdict) = verdict_consult(url, &text) {
+        let timeout = std::time::Duration::from_millis(
+            std::env::var("VERDICT_TIMEOUT_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(guardfold::verdict_consult::DEFAULT_TIMEOUT_MS),
+        );
+        let (url_owned, text_owned) = (url.to_string(), text.clone());
+        let consulted = tokio::task::spawn_blocking(move || {
+            verdict_consult_with_timeout(&url_owned, &text_owned, timeout)
+        })
+        .await
+        .ok()
+        .flatten();
+        if consulted.is_none() {
+            verdict_label = "unavailable";
+        }
+        if let Some(verdict) = consulted {
             match verdict_gate_of(&verdict) {
-                VerdictGate::Serve => tracing::info!(verdict = "certain", "verdict consult"),
+                VerdictGate::Serve => {
+                    verdict_label = "serve";
+                    tracing::info!(verdict = "certain", "verdict consult")
+                }
                 VerdictGate::Flagged => {
                     tracing::info!(
                         verdict = "flagged",
                         "verdict consult, floor raised to medium"
                     );
+                    verdict_label = "flagged";
                     need = need.at_least(Tier::Medium);
                 }
                 VerdictGate::Deopt => {
@@ -502,14 +535,15 @@ async fn switchyard_chat_completions(
                         verdict = "deopt",
                         "verdict consult, floor raised to frontier"
                     );
+                    verdict_label = "deopt";
                     need = need.at_least(Tier::Frontier);
                 }
             }
         }
     }
 
-    let model_key = match switchyard.route(&need) {
-        Destination::Model { endpoint, .. } => endpoint.name,
+    let (model_key, route_why) = match switchyard.route(&need) {
+        Destination::Model { endpoint, why } => (endpoint.name, why),
         Destination::Refused { reason } => {
             tracer.log_error(reason.clone());
             eprintln!("switchyard refused: {reason}");
@@ -549,6 +583,49 @@ async fn switchyard_chat_completions(
         .get(&picked_model_key)
         .ok_or(StatusCode::NOT_FOUND)?;
     tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
+    // One structured line per routed request: the decision log the distillation loop trains on.
+    tracing::info!(
+        target: "gateway_decision",
+        model = %picked_model_key,
+        why = route_why,
+        verdict = verdict_label,
+        text = %text,
+        "routed"
+    );
+    let decision_seq = match std::env::var("IOTADB_RESP_ADDR") {
+        Ok(addr) => {
+            let (model_s, why_s, verdict_s, text_s) = (
+                picked_model_key.clone(),
+                route_why.to_string(),
+                verdict_label.to_string(),
+                text.clone(),
+            );
+            let recorded = tokio::task::spawn_blocking(move || {
+                crate::pipelines::decision_log::record(
+                    &addr,
+                    &crate::pipelines::decision_log::Decision {
+                        model: &model_s,
+                        why: &why_s,
+                        verdict: &verdict_s,
+                        text: &text_s,
+                    },
+                )
+            })
+            .await;
+            match recorded {
+                Ok(Ok(seq)) => Some(seq),
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "decision log write failed (fail-open)");
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "decision log task failed (fail-open)");
+                    None
+                }
+            }
+        }
+        Err(_) => None,
+    };
 
     let response = model.chat_completions(payload).await.inspect_err(|e| {
         eprintln!("Chat completion error for model {model_key}: {e:?}");
@@ -560,6 +637,7 @@ async fn switchyard_chat_completions(
         tracer.log_success(&completion);
         let mut resp = Json(completion).into_response();
         inject_provider_header(&mut resp, &provider_type);
+        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why, decision_seq);
         return Ok(resp);
     }
 
@@ -568,10 +646,38 @@ async fn switchyard_chat_completions(
             .keep_alive(KeepAlive::default())
             .into_response();
         inject_provider_header(&mut resp, &provider_type);
+        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why, decision_seq);
         return Ok(resp);
     }
 
     Err(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Make the routing decision visible to the caller: which registered model served the request
+/// why the switchyard chose that tier (`x-gateway-route-why`, guard admission or escalation)
+/// and what the verdict consult said (`serve`/`flagged`/`deopt`, `unavailable` when the consult
+/// failed open, `none` when no VERDICT_URL is set).
+fn inject_route_headers(
+    resp: &mut axum::response::Response,
+    model_key: &str,
+    verdict: &str,
+    why: &str,
+    decision_seq: Option<i64>,
+) {
+    if let Some(seq) = decision_seq {
+        if let Ok(v) = axum::http::HeaderValue::from_str(&seq.to_string()) {
+            resp.headers_mut().insert("x-gateway-decision-seq", v);
+        }
+    }
+    if let Ok(v) = axum::http::HeaderValue::from_str(why) {
+        resp.headers_mut().insert("x-gateway-route-why", v);
+    }
+    if let Ok(v) = axum::http::HeaderValue::from_str(model_key) {
+        resp.headers_mut().insert("x-gateway-model", v);
+    }
+    if let Ok(v) = axum::http::HeaderValue::from_str(verdict) {
+        resp.headers_mut().insert("x-gateway-verdict", v);
+    }
 }
 
 pub async fn completions(
@@ -664,7 +770,7 @@ mod tests {
     };
     use async_trait::async_trait;
     use axum::{
-        body::{to_bytes, Body},
+        body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
     use serde_json;
@@ -777,7 +883,9 @@ mod tests {
     async fn test_models_endpoint() {
         let provider_registry = create_test_provider_registry();
         let model_configs = create_model_configs(vec!["test-model"]);
-        let model_registry = ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap();
+        let model_registry =
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap();
         let pipeline = create_test_pipeline(vec!["test-model"]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -827,8 +935,10 @@ mod tests {
             },
         ];
 
-        let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
+        let model_registry = Arc::new(
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap(),
+        );
         let pipeline = create_test_pipeline(vec!["test-model-1", "test-model-2"]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -850,8 +960,10 @@ mod tests {
     async fn test_models_endpoint_empty_models() {
         let provider_registry = create_test_provider_registry();
         let model_configs = create_model_configs(vec![]);
-        let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
+        let model_registry = Arc::new(
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap(),
+        );
         let pipeline = create_test_pipeline(vec![]);
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -868,8 +980,10 @@ mod tests {
         let provider_registry = create_test_provider_registry();
         let model_configs =
             create_model_configs(vec!["test-model-1", "test-model-2", "test-model-3"]);
-        let model_registry =
-            Arc::new(ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new())).unwrap());
+        let model_registry = Arc::new(
+            ModelRegistry::new(&model_configs, provider_registry, Arc::new(Registry::new()))
+                .unwrap(),
+        );
         let pipeline = create_test_pipeline(vec!["test-model-1", "test-model-3"]); // Only include 2 of 3 models
         let app = create_pipeline(&pipeline, &model_registry);
 
@@ -984,8 +1098,12 @@ mod tests {
             params: HashMap::new(),
         }];
 
-        let model_registry =
-            ModelRegistry::new(&model_configs, Arc::new(provider_registry), Arc::new(Registry::new())).unwrap();
+        let model_registry = ModelRegistry::new(
+            &model_configs,
+            Arc::new(provider_registry),
+            Arc::new(Registry::new()),
+        )
+        .unwrap();
 
         let pipeline = Pipeline {
             name: "test".to_string(),
@@ -1017,8 +1135,12 @@ mod tests {
             params: HashMap::new(),
         }];
 
-        let model_registry =
-            ModelRegistry::new(&model_configs, Arc::new(provider_registry), Arc::new(Registry::new())).unwrap();
+        let model_registry = ModelRegistry::new(
+            &model_configs,
+            Arc::new(provider_registry),
+            Arc::new(Registry::new()),
+        )
+        .unwrap();
 
         let pipeline = Pipeline {
             name: "test".to_string(),

@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "a2a-protocol-types"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8137df43d835e4cf0dee1081c9db7a5a1a8b228789ac323693de9bec139cec7"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -128,7 +138,31 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 [[package]]
 name = "apeiron"
 version = "0.1.0"
-source = "git+https://gitlab.tas.twn.network/lucas/apeiron.git?rev=da01485#da01485d24be8900824750431a70f19100bee200"
+source = "git+https://github.com/webfold-ai/apeiron?rev=1c3d4a1da565cde409f6f3cb343086aa6853eb9c#1c3d4a1da565cde409f6f3cb343086aa6853eb9c"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "apeiron"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/apeiron?rev=95610894305f936d79a477bd96314d54ff9157b2#95610894305f936d79a477bd96314d54ff9157b2"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "apeiron"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/apeiron.git?rev=a2b50938679888cba22e5174e8dce92dfb6414cc#a2b50938679888cba22e5174e8dce92dfb6414cc"
+
+[[package]]
+name = "apeiron"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/apeiron?rev=d0eda3226193542949306f767d7280404921546f#d0eda3226193542949306f767d7280404921546f"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "ar_archive_writer"
@@ -1020,29 +1054,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bedrock"
-version = "0.1.0"
-source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
-dependencies = [
- "async-trait",
- "bitflags 2.13.2",
- "bytes 1.12.1",
- "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
- "libc",
- "memoryfold 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
- "modelfold 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
- "rayon",
- "rustls 0.23.45",
- "rustls-native-certs 0.8.4",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls 0.26.5",
- "tracing",
-]
-
-[[package]]
 name = "better_scoped_tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1070,6 +1081,11 @@ dependencies = [
  "shlex 1.3.0",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "biota-metrics"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/biota?branch=main#8a31030a6207bae3ceca5d9ed8c25a1e5a2f5f25"
 
 [[package]]
 name = "bit-set"
@@ -1335,6 +1351,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7354288c522e7e980fafd2075d63d1285794c3a6a16cdd492f189ea406e5f18b"
 
 [[package]]
+name = "caretaker-evidence"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/caretaker?rev=e99755f858cd30e4fbb5bb3c1cc34969570910cd#bbfe4e5d0dd0546f3f9514c59bdec1c4c11b893f"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "blake3",
+ "chrono",
+ "ed25519-compact",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "cargo-husky"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1353,17 +1387,7 @@ dependencies = [
 [[package]]
 name = "cast-cli-macro"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "cast-cli-macro"
-version = "0.1.0"
-source = "git+https://github.com/Ptyktos/modelfold#d133c1a1610d6f4d5b111ab8f3f62d0595f2fe9a"
+source = "git+https://github.com/Ptyktos/modelfold#c16e09be3b9e8ee019a435bfe867d9f21497a755"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1670,21 +1694,34 @@ dependencies = [
 [[package]]
 name = "conduit"
 version = "0.1.0"
+source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98ba7be2b2ad"
 dependencies = [
+ "a2a-protocol-types",
  "agent-loop",
  "axum 0.8.9",
+ "base64 0.22.1",
+ "caretaker-evidence",
  "chrono",
- "hashtrinity 0.1.0",
+ "ed25519-compact",
+ "futures-util",
+ "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/hashtrinity?rev=2c36b995c82c073c71df7c28b14c62665d62cbf0)",
+ "kleis",
+ "operately-sdk",
  "oxc",
+ "ptyktos-redact",
  "regex",
  "reqwest 0.12.28",
  "ring",
  "rquickjs 0.11.0",
+ "sangdb-log",
  "serde",
  "serde_json",
+ "taskbus-outbox",
+ "taskq",
+ "telos-policy 0.1.0 (git+https://github.com/Ptyktos/telos?rev=e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d)",
  "thiserror 2.0.20",
  "tokio",
- "transport 0.1.0 (git+https://github.com/Ptyktos/transport)",
+ "transport",
 ]
 
 [[package]]
@@ -1985,6 +2022,12 @@ dependencies = [
  "generic-array",
  "subtle",
 ]
+
+[[package]]
+name = "ct-codecs"
+version = "1.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
 
 [[package]]
 name = "ctr"
@@ -2439,6 +2482,16 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
+name = "ed25519-compact"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
+dependencies = [
+ "ct-codecs",
+ "getrandom 0.4.3",
+]
 
 [[package]]
 name = "educe"
@@ -3025,10 +3078,10 @@ dependencies = [
 [[package]]
 name = "guardfold"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/guardfold#e8125d937bcc407852920b328b3c02dd262354e0"
+source = "git+https://github.com/Ptyktos/guardfold#28a6048a3aac83e3f758a7234a475016bdcad0da"
 dependencies = [
- "hashtrinity 0.1.0",
  "reqwest 0.12.28",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272)",
 ]
 
 [[package]]
@@ -3141,9 +3194,9 @@ dependencies = [
 [[package]]
 name = "hashtrinity"
 version = "0.1.0"
+source = "git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main#86f148e4e160447c5bae92760f7bd4e95bbfc494"
 dependencies = [
- "apeiron",
- "hashtrinity_derive 0.1.0",
+ "hashtrinity_derive 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
  "rustls 0.23.45",
  "serde",
  "serde_json",
@@ -3152,9 +3205,20 @@ dependencies = [
 [[package]]
 name = "hashtrinity"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
+source = "git+https://github.com/Ptyktos/hashtrinity?rev=2c36b995c82c073c71df7c28b14c62665d62cbf0#2c36b995c82c073c71df7c28b14c62665d62cbf0"
 dependencies = [
- "hashtrinity_derive 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
+ "apeiron 0.1.0 (git+https://github.com/Ptyktos/apeiron.git?rev=a2b50938679888cba22e5174e8dce92dfb6414cc)",
+ "hashtrinity_derive 0.1.0 (git+https://github.com/Ptyktos/hashtrinity?rev=2c36b995c82c073c71df7c28b14c62665d62cbf0)",
+ "rustls 0.23.45",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hashtrinity"
+version = "0.1.0"
+source = "git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git#86f148e4e160447c5bae92760f7bd4e95bbfc494"
+dependencies = [
  "rustls 0.23.45",
  "serde",
  "serde_json",
@@ -3163,11 +3227,12 @@ dependencies = [
 [[package]]
 name = "hashtrinity_derive"
 version = "0.1.0"
+source = "git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main#86f148e4e160447c5bae92760f7bd4e95bbfc494"
 
 [[package]]
 name = "hashtrinity_derive"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
+source = "git+https://github.com/Ptyktos/hashtrinity?rev=2c36b995c82c073c71df7c28b14c62665d62cbf0#2c36b995c82c073c71df7c28b14c62665d62cbf0"
 
 [[package]]
 name = "hdrhistogram"
@@ -3182,7 +3247,7 @@ dependencies = [
 [[package]]
 name = "headroom-core"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/headroom.git?rev=356f80b587e08f2a69aa4fc658ea32f8b5ee5242#356f80b587e08f2a69aa4fc658ea32f8b5ee5242"
+source = "git+https://github.com/Ptyktos/ptyktos-coding-agent?rev=a9810524ace11dd3ff4e48d0fcf6c63e74c9c915#a9810524ace11dd3ff4e48d0fcf6c63e74c9c915"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -3487,6 +3552,7 @@ name = "hub"
 version = "0.10.1"
 dependencies = [
  "anyhow",
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=d0eda3226193542949306f767d7280404921546f)",
  "async-stream",
  "async-trait",
  "aws-config",
@@ -3498,15 +3564,13 @@ dependencies = [
  "axum 0.8.9",
  "axum-prometheus",
  "axum-test",
- "bedrock",
+ "biota-metrics",
  "chrono",
  "conduit",
  "futures",
  "guardfold",
- "hashtrinity 0.1.0",
  "headroom-core",
  "http 1.5.0",
- "kleis 0.1.0",
  "local-ip-address",
  "log",
  "opentelemetry",
@@ -3514,10 +3578,10 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
  "regex",
- "relayfold 0.1.0",
+ "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d)",
  "reqwest 0.12.28",
  "reqwest-streams",
- "sangsec",
+ "sangsec 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?rev=8311a50766eb397042cd0bde9c157182f7738b5a)",
  "sentryfold",
  "serde",
  "serde_json",
@@ -3534,11 +3598,12 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
- "transport 0.1.0",
+ "transport",
  "utoipa",
  "utoipa-scalar",
  "utoipa-swagger-ui",
  "uuid",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272)",
  "wiremock",
  "yup-oauth2",
 ]
@@ -4293,11 +4358,7 @@ dependencies = [
 [[package]]
 name = "kleis"
 version = "0.1.0"
-
-[[package]]
-name = "kleis"
-version = "0.1.0"
-source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
+source = "git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
 
 [[package]]
 name = "kv-log-macro"
@@ -4607,21 +4668,12 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "memoryfold"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
-dependencies = [
- "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
- "serde_json",
-]
-
-[[package]]
-name = "memoryfold"
-version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
 dependencies = [
- "hashtrinity 0.1.0",
- "kleis 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd)",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
+ "kleis",
  "pii-core",
- "sangsec",
+ "sangsec 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?branch=main)",
  "serde_json",
 ]
 
@@ -4743,40 +4795,28 @@ version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git?branch=main#d133c1a1610d6f4d5b111ab8f3f62d0595f2fe9a"
 dependencies = [
  "cast-cli-macro 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git?branch=main)",
- "hashtrinity 0.1.0",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
  "libc",
  "rayon",
  "serde",
  "serde_json",
- "transcode 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/transcode.git?branch=main)",
+ "transcode 0.1.0",
 ]
 
 [[package]]
 name = "modelfold"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
+source = "git+https://github.com/Ptyktos/modelfold#c16e09be3b9e8ee019a435bfe867d9f21497a755"
 dependencies = [
- "cast-cli-macro 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
- "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
- "libc",
- "rayon",
- "serde",
- "serde_json",
- "transcode 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
-]
-
-[[package]]
-name = "modelfold"
-version = "0.1.0"
-source = "git+https://github.com/Ptyktos/modelfold#d133c1a1610d6f4d5b111ab8f3f62d0595f2fe9a"
-dependencies = [
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=95610894305f936d79a477bd96314d54ff9157b2)",
  "cast-cli-macro 0.1.0 (git+https://github.com/Ptyktos/modelfold)",
- "hashtrinity 0.1.0",
+ "guardfold",
  "libc",
  "rayon",
  "serde",
  "serde_json",
- "transcode 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/transcode.git?branch=main)",
+ "transcode 0.2.0",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=d8bbc576b66ad93d6a1ef6438d4183def00ba6ee)",
 ]
 
 [[package]]
@@ -5238,6 +5278,18 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-stream",
+]
+
+[[package]]
+name = "operately-sdk"
+version = "0.1.0"
+source = "git+https://github.com/TWN-Systems/operately-rs?rev=67becec9e13439863af4ab00f66fc7018b6e6835#67becec9e13439863af4ab00f66fc7018b6e6835"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
 ]
 
 [[package]]
@@ -6156,7 +6208,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.12.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -6170,6 +6222,20 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "ptyktos-redact"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/aim?rev=1ab27ad9bfe8b25d95beec8a11da32813e6a709f#1ab27ad9bfe8b25d95beec8a11da32813e6a709f"
+dependencies = [
+ "base64 0.22.1",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.20",
+ "tracing",
 ]
 
 [[package]]
@@ -6607,25 +6673,26 @@ dependencies = [
 [[package]]
 name = "relayfold"
 version = "0.1.0"
+source = "git+https://github.com/Ptyktos/relayfold.git?branch=main#7071305d305bb3ba0eea1adbcea5f52eaf06662a"
 dependencies = [
- "hashtrinity 0.1.0",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
 ]
 
 [[package]]
 name = "relayfold"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/relayfold.git?branch=main#7071305d305bb3ba0eea1adbcea5f52eaf06662a"
+source = "git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d#afed0355a5b51777b085473a29720d35ecdf671d"
 dependencies = [
- "hashtrinity 0.1.0",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=98df8bfb8051fb24ca43ce3ddc446641684ef8f9)",
 ]
 
 [[package]]
 name = "relayfold-agents"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/relayfold-agents.git?branch=main#97b15187522cc092cff4f702167a6c011bfef67a"
+source = "git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d#afed0355a5b51777b085473a29720d35ecdf671d"
 dependencies = [
- "hashtrinity 0.1.0",
  "tokio",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=98df8bfb8051fb24ca43ce3ddc446641684ef8f9)",
 ]
 
 [[package]]
@@ -7393,13 +7460,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "sangdb-log"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
+
+[[package]]
 name = "sangsec"
 version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?branch=main#8311a50766eb397042cd0bde9c157182f7738b5a"
 dependencies = [
  "anyhow",
  "bytes 1.12.1",
- "hashtrinity 0.1.0",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
+ "hex",
+ "modelfold 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git?branch=main)",
+ "regex",
+ "serde",
+ "serde_json",
+ "tim",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sangsec"
+version = "0.1.0"
+source = "git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?rev=8311a50766eb397042cd0bde9c157182f7738b5a#8311a50766eb397042cd0bde9c157182f7738b5a"
+dependencies = [
+ "anyhow",
+ "bytes 1.12.1",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
  "hex",
  "modelfold 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git?branch=main)",
  "regex",
@@ -7548,9 +7638,9 @@ checksum = "388a1df253eca08550bef6c72392cfe7c30914bf41df5269b68cbd6ff8f570a3"
 [[package]]
 name = "sentryfold"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sentryfold.git?branch=main#c681e35cfeb540492dbd1086e506a922ac885c60"
+source = "git+https://github.com/Ptyktos/sentryfold.git?rev=31ef47d19d39846b69a0e820e3ab221657cfdbbf#31ef47d19d39846b69a0e820e3ab221657cfdbbf"
 dependencies = [
- "hashtrinity 0.1.0",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
  "relayfold-agents",
  "reqwest 0.12.28",
 ]
@@ -8877,12 +8967,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
+name = "taskbus-outbox"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98ba7be2b2ad"
+
+[[package]]
+name = "taskq"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98ba7be2b2ad"
+dependencies = [
+ "sangdb-log",
+ "taskq-core",
+]
+
+[[package]]
+name = "taskq-core"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98ba7be2b2ad"
+
+[[package]]
 name = "telos-client"
 version = "0.1.0"
 source = "git+https://github.com/Ptyktos/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
 dependencies = [
- "memoryfold 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd)",
- "telos-policy",
+ "memoryfold",
+ "telos-policy 0.1.0 (git+https://github.com/Ptyktos/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7)",
  "telos-receipt",
 ]
 
@@ -8900,12 +9009,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "telos-policy"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/telos?rev=e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d#e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d"
+dependencies = [
+ "cedar-policy",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zen-engine",
+]
+
+[[package]]
 name = "telos-receipt"
 version = "0.1.0"
 source = "git+https://github.com/Ptyktos/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
 dependencies = [
  "hex",
- "memoryfold 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd)",
+ "memoryfold",
  "serde",
  "serde_json",
  "sha3",
@@ -9532,33 +9654,13 @@ name = "transcode"
 version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/transcode.git?branch=main#c0d3881f5abd5069e82181964bd635bb7d7ebd37"
 dependencies = [
- "hashtrinity 0.1.0",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
 ]
 
 [[package]]
 name = "transcode"
-version = "0.1.0"
-source = "git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8#2df319f2a5ffff7a56eca683826a53d4f12f2dc8"
-dependencies = [
- "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/fold?rev=2df319f2a5ffff7a56eca683826a53d4f12f2dc8)",
-]
-
-[[package]]
-name = "transport"
-version = "0.1.0"
-dependencies = [
- "bytes 1.12.1",
- "hashtrinity 0.1.0",
- "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold.git?branch=main)",
- "rustls 0.23.45",
- "rustls-native-certs 0.8.4",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls 0.26.5",
- "tracing",
-]
+version = "0.2.0"
+source = "git+https://github.com/webfold-ai/transcode?rev=f855e4217105863354f58c1d1c840685fff6e44b#f855e4217105863354f58c1d1c840685fff6e44b"
 
 [[package]]
 name = "transport"
@@ -9566,7 +9668,7 @@ version = "0.1.0"
 source = "git+https://github.com/Ptyktos/transport#df4bcb9a2a52ef78b35f1b1e053b7085c895ea66"
 dependencies = [
  "bytes 1.12.1",
- "hashtrinity 0.1.0",
+ "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git)",
  "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold.git?branch=main)",
  "rustls 0.23.45",
  "rustls-native-certs 0.8.4",
@@ -10217,7 +10319,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -10452,6 +10554,42 @@ checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "wirefold"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/wirefold?rev=98df8bfb8051fb24ca43ce3ddc446641684ef8f9#98df8bfb8051fb24ca43ce3ddc446641684ef8f9"
+dependencies = [
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=1c3d4a1da565cde409f6f3cb343086aa6853eb9c)",
+]
+
+[[package]]
+name = "wirefold"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272#c03062ef886f16948a2b0ba1c7086c1c0b3da272"
+dependencies = [
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=d0eda3226193542949306f767d7280404921546f)",
+ "wirefold_derive 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272)",
+]
+
+[[package]]
+name = "wirefold"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/wirefold?rev=d8bbc576b66ad93d6a1ef6438d4183def00ba6ee#d8bbc576b66ad93d6a1ef6438d4183def00ba6ee"
+dependencies = [
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=1c3d4a1da565cde409f6f3cb343086aa6853eb9c)",
+ "wirefold_derive 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=d8bbc576b66ad93d6a1ef6438d4183def00ba6ee)",
+]
+
+[[package]]
+name = "wirefold_derive"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272#c03062ef886f16948a2b0ba1c7086c1c0b3da272"
+
+[[package]]
+name = "wirefold_derive"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/wirefold?rev=d8bbc576b66ad93d6a1ef6438d4183def00ba6ee#d8bbc576b66ad93d6a1ef6438d4183def00ba6ee"
 
 [[package]]
 name = "wiremock"
@@ -10818,12 +10956,3 @@ dependencies = [
  "log",
  "simd-adler32",
 ]
-
-[[patch.unused]]
-name = "sangdb"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "ruler"
-version = "0.1.0"
-source = "git+https://gitlab.tas.twn.network/twn/ptyktos/ruler.git?branch=main#bb42d5e698d03cdea5f91f9a2a3e308ed7cb1673"
