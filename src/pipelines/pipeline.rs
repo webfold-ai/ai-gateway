@@ -123,6 +123,13 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                     // unset means "local injection detection only," never a hard dependency on a
                     // running pii-svc instance.
                     let pii_svc_url = std::env::var("PII_SVC_URL").ok().map(Arc::<str>::from);
+                    // Durable decision log (iotaDB RESP face); unset = off.
+                    if let Ok(addr) = std::env::var("IOTADB_RESP_ADDR") {
+                        match crate::pipelines::decision_log::current_seq(&addr) {
+                            Ok(seq) => tracing::info!(addr = %addr, prior_decisions = seq, "decision log resumed from iotaDB"),
+                            Err(e) => tracing::warn!(addr = %addr, error = %e, "decision log: iotaDB unreachable at startup (fail-open)"),
+                        }
+                    }
                     router.route(
                         "/chat/completions",
                         post(move |state, payload| {
@@ -585,6 +592,40 @@ async fn switchyard_chat_completions(
         text = %text,
         "routed"
     );
+    let decision_seq = match std::env::var("IOTADB_RESP_ADDR") {
+        Ok(addr) => {
+            let (model_s, why_s, verdict_s, text_s) = (
+                picked_model_key.clone(),
+                route_why.to_string(),
+                verdict_label.to_string(),
+                text.clone(),
+            );
+            let recorded = tokio::task::spawn_blocking(move || {
+                crate::pipelines::decision_log::record(
+                    &addr,
+                    &crate::pipelines::decision_log::Decision {
+                        model: &model_s,
+                        why: &why_s,
+                        verdict: &verdict_s,
+                        text: &text_s,
+                    },
+                )
+            })
+            .await;
+            match recorded {
+                Ok(Ok(seq)) => Some(seq),
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "decision log write failed (fail-open)");
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "decision log task failed (fail-open)");
+                    None
+                }
+            }
+        }
+        Err(_) => None,
+    };
 
     let response = model.chat_completions(payload).await.inspect_err(|e| {
         eprintln!("Chat completion error for model {model_key}: {e:?}");
@@ -596,7 +637,7 @@ async fn switchyard_chat_completions(
         tracer.log_success(&completion);
         let mut resp = Json(completion).into_response();
         inject_provider_header(&mut resp, &provider_type);
-        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why);
+        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why, decision_seq);
         return Ok(resp);
     }
 
@@ -605,7 +646,7 @@ async fn switchyard_chat_completions(
             .keep_alive(KeepAlive::default())
             .into_response();
         inject_provider_header(&mut resp, &provider_type);
-        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why);
+        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why, decision_seq);
         return Ok(resp);
     }
 
@@ -621,7 +662,13 @@ fn inject_route_headers(
     model_key: &str,
     verdict: &str,
     why: &str,
+    decision_seq: Option<i64>,
 ) {
+    if let Some(seq) = decision_seq {
+        if let Ok(v) = axum::http::HeaderValue::from_str(&seq.to_string()) {
+            resp.headers_mut().insert("x-gateway-decision-seq", v);
+        }
+    }
     if let Ok(v) = axum::http::HeaderValue::from_str(why) {
         resp.headers_mut().insert("x-gateway-route-why", v);
     }
