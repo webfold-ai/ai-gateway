@@ -470,7 +470,7 @@ Merged on `main`: the live gateway used by the 6-system showcase, with cost head
 ## Reproducing the published numbers
 
 The MLCommons atlas, the fleet benchmark, and the pre-print's tables are reproduced by the
-`webfold-ai/repro` package (private during the release window): one setup script, one test runner,
+`webfold-ai/peregrine` package (private during the release window): one setup script, one test runner,
 and a setup guide that names the dataset, the hardware tiers, and the expected values per tier.
 Numbers quoted here are measured outputs of merged `main` commits, not projections.
 
