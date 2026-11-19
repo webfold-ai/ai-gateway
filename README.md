@@ -451,3 +451,42 @@ We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) f
 - 💬 [Slack Community](https://traceloop.com/slack)
 - 🐛 [Issue Tracker](https://github.com/traceloop/hub/issues)
 - 📧 [Email Support](mailto:support@traceloop.com)
+
+<!-- webfold-release:start -->
+## What this is
+
+**AI Gateway** is the serving plane in front of the folded stack: one endpoint for chat, embeddings, extraction, and routing, with per-tenant metering and audit.
+
+## Quick start
+
+```bash
+cargo run --release --bin ai-gateway   # then GET /health
+```
+
+## Status
+
+Merged on `main`: the live gateway used by the 6-system showcase, with cost headers from the operator-configured spend ledger.
+
+## Reproducing the published numbers
+
+The MLCommons atlas, the fleet benchmark, and the pre-print's tables are reproduced by the
+`webfold-ai/peregrine` package (private during the release window): one setup script, one test runner,
+and a setup guide that names the dataset, the hardware tiers, and the expected values per tier.
+Numbers quoted here are measured outputs of merged `main` commits, not projections.
+
+## Authors and attribution
+
+- **Lucas 'Paperboy' Rose-Winters** — creator of `apeiron` and the machine-proof framework whose folded representations the gateway serves; his work inspired and underpins this crate.
+- **Clay Townsend** and **Liam Lloyd** — core of the pre-print and of the benchmark narrative.
+- **Webfold AI** (Launceston, Tasmania, Australia) — platform integration, production services,
+  release engineering, and the business framing.
+
+## License
+
+See `LICENSE` in this repository. Third-party datasets and models keep their own terms; the
+reproduction guide names each one and where its licence applies.
+
+## Part of
+
+**Webfold AI** — an Australian AI lab based in Tasmania, Australia. <https://webfold.ai>
+<!-- webfold-release:end -->
