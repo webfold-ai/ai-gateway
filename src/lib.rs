@@ -1,6 +1,6 @@
 pub mod ai_models;
 // TEMPORARILY disabled: depends on conduit::artifact, which conduit itself
-// has disabled upstream (conduit/src/lib.rs) pending a `the ops stack` the store-API-
+// has disabled upstream (conduit/src/lib.rs) pending a `bedrock` iotadb-API-
 // drift fix unrelated to this crate. Restore both together.
 // pub mod artifact_routes;
 pub mod auth;

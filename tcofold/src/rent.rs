@@ -525,7 +525,7 @@ pub fn cloud_monthly(svc: &ServiceFootprint, r: &ProviderRates) -> f64 {
 }
 
 /// Object-storage provider comparison — rent-vs-own for the object store the fleet actually
-/// runs (lorelake / the store S3, backups, nextcloud). SYNTHETIC ~2026 AUD per GB-mo + egress.
+/// runs (lorelake / iotadb S3, backups, nextcloud). SYNTHETIC ~2026 AUD per GB-mo + egress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreProvider {
     CloudflareR2,
