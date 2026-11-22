@@ -5,7 +5,7 @@
 //! the fetch date, so the model can cite where a number came from.
 //!
 //! This module is pure parsing — given the markdown of a cpubenchmark CPU page it derives the
-//! facts. Fetching rides the workspace's existing webfold/bedrock fetch (see the example
+//! facts. Fetching rides the workspace's existing webfold/the ops stack fetch (see the example
 //! `webfold/examples/cpu_facts.rs`), keeping tcofold zero-dep.
 //!
 //! Measured against two live pages (fetched 2026-08-30):

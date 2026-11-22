@@ -245,7 +245,7 @@ mod tests {
         let pool = ProviderPool::new(vec![
             candidate("api.openai.com", 443, 1, "openai"),
             candidate("api.anthropic.com", 443, 1, "anthropic"),
-            candidate("bedrock-runtime.us-east-1.amazonaws.com", 443, 1, "bedrock"),
+            candidate("the ops stack-runtime.us-east-1.amazonaws.com", 443, 1, "the ops stack"),
         ]);
         let mut seen = std::collections::HashSet::new();
         for _ in 0..6 {

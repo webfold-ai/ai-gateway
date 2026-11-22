@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use apeiron::map::hashtrinity::crypto::{hmac_sha256, sha256};
+use apeiron::map::apeiron::crypto::{hmac_sha256, sha256};
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
@@ -272,7 +272,7 @@ mod tests {
     }
 
     use super::*;
-    use apeiron::map::hashtrinity::crypto::rand_bytes;
+    use apeiron::map::apeiron::crypto::rand_bytes;
 
     /// Operator flow: pick a 32-byte raw key, compute the digest under the
     /// `kleis::Seal` master (path `"auth/api-key"`), paste the hex into the YAML.

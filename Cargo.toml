@@ -99,7 +99,7 @@ sangsec = { git = "https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git", rev 
 local-ip-address = "0.6"
 
 # Ptyktos/biota `biota-metrics`: counters, gauges and histograms with labels, rendered as Prometheus text
-# exposition. Replaces `bedrock::runtime::metrics::Registry`. Pin to a rev once Ptyktos/biota#7 is merged.
+# exposition. Replaces `the ops stack::runtime::metrics::Registry`. Pin to a rev once Ptyktos/biota#7 is merged.
 biota-metrics = { git = "https://github.com/Ptyktos/biota", branch = "main", package = "biota-metrics" }
 # Prompt-injection detection (local rules) + PII detection (a real HTTP consult with pii-svc,
 # `pii-consult` feature) over the incoming chat text — a real gap this workspace had none of
@@ -175,6 +175,6 @@ harness = false
 
 # memoryfold (pulled by telos-client at memoryfold 9c5aabe) names `kleis` by an absolute path on one laptop
 # (/home/ctown/projects/kleis), so the graph resolved only there. Point it at the kleis this graph already
-# carries (webfold-ai/iotadb 8c7e3f3, the iotadb kvlog spec twin), so it builds on any machine.
+# carries (webfold-ai/iotadb 8c7e3f3, the the store kvlog spec twin), so it builds on any machine.
 [patch."https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git"]
 kleis = { git = "https://github.com/webfold-ai/iotadb", rev = "8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16" }
