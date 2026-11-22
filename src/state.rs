@@ -142,6 +142,15 @@ impl AppState {
         }
     }
 
+    /// The model registry, for the surface that is not axum's.
+    ///
+    /// The axum router holds its own pipeline router; the servelet surface builds the pipeline
+    /// routes itself, and it needs the same registry the axum one was built from - one registry,
+    /// two surfaces, so the two cannot answer from different models.
+    pub fn model_registry(&self) -> Arc<ModelRegistry> {
+        self.inner.read().unwrap().model_registry.clone()
+    }
+
     pub fn get_current_router(&self) -> Arc<Router> {
         let guard = self.current_router.read().unwrap();
         Arc::clone(&guard)

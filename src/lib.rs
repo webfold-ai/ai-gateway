@@ -20,3 +20,7 @@ pub use axum;
 pub use reqwest;
 pub use serde;
 pub use serde_json;
+
+/// The gateway's server on the house HTTP stack (servelet).
+#[cfg(feature = "servelet-surface")]
+pub mod routes_servelet;

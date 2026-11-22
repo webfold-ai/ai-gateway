@@ -93,7 +93,7 @@ fn bearer_from_headers(headers: &HeaderMap) -> Option<&str> {
 
 /// Tenant values accepted from the trusted platform proxy. This is deliberately narrower than
 /// an arbitrary header: no whitespace, controls, slashes, or URL syntax.
-fn valid_platform_tenant(tenant: &str) -> bool {
+pub fn valid_platform_tenant(tenant: &str) -> bool {
     !tenant.is_empty()
         && tenant.len() <= 128
         && tenant
