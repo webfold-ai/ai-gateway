@@ -150,6 +150,9 @@ tempfile = "3.8"
 testcontainers = "0.20.0"
 testcontainers-modules = { version = "0.8.0", features = ["postgres"] }
 axum-test = "17"
+# The house HTTP stack, for the bench that compares it with axum (see [[bench]] http_stack).
+servelet-core = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
+servelet-router = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "migrate"] }
 tokio = { version = "1.45.0", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }
@@ -158,6 +161,27 @@ reqwest = { version = "0.12", features = ["json"] }
 # docker-compose.gateway-bench.yml at the repo root). harness = false: each
 # is a plain `main()`, not a criterion suite -- matches ptyktos-evals'
 # existing `cargo bench --bench <name>` convention directly.
+# Build footprint. The default cargo profile writes FULL debug info into every dependency
+# artifact: this crate's own release build was 3.1 GB, of which 2.9 GB was `deps`, and a
+# sibling service's build reached 16 GB the same way. The shipped binary does not need
+# debuginfo, and a debug build does not need it either - line tables are enough to step
+# through it. `strip` keeps the artifacts honest about what they carry.
+[profile.release]
+debug = 0
+strip = "debuginfo"
+incremental = false
+
+[profile.dev]
+# The default dev profile writes full debug info into every dependency artifact: this crate's
+# dev build alone was 11 GB, and a sibling service's target dir reached 16 GB the same way. The
+# dev profile is for COMPILING and RUNNING, not for stepping through a dependency; a build
+# that wants line tables asks for them explicitly (RUSTFLAGS="-C debuginfo=1").
+debug = 0
+
+[profile.bench]
+debug = 0
+strip = "debuginfo"
+
 [[bench]]
 name = "ttft"
 path = "benches/ttft.rs"
@@ -171,6 +195,14 @@ harness = false
 [[bench]]
 name = "fault_injection"
 path = "benches/fault_injection.rs"
+harness = false
+
+# The HTTP stack this gateway serves on: axum today, servelet (the house stack) after the port.
+# Dev-dependency only: the bench compares the two routers on the same handler shape, so the
+# migration is measured before it is written. It changes nothing in the shipped binary.
+[[bench]]
+name = "http_stack"
+path = "benches/http_stack.rs"
 harness = false
 
 # memoryfold (pulled by telos-client at memoryfold 9c5aabe) names `kleis` by an absolute path on one laptop

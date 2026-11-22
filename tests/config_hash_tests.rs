@@ -5,6 +5,7 @@ use std::collections::HashMap;
 #[test]
 fn test_identical_configs_have_same_hash() {
     let config1 = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test".to_string(),
@@ -28,6 +29,7 @@ fn test_identical_configs_have_same_hash() {
 #[test]
 fn test_different_configs_have_different_hashes() {
     let config1 = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test1".to_string(),
@@ -40,6 +42,7 @@ fn test_different_configs_have_different_hashes() {
     };
 
     let config2 = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test2".to_string(), // Different key
@@ -69,6 +72,7 @@ fn test_params_order_independence() {
     params2.insert("a".to_string(), "1".to_string());
 
     let config1 = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test".to_string(),
@@ -81,6 +85,7 @@ fn test_params_order_independence() {
     };
 
     let config2 = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test".to_string(),
