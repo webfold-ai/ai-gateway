@@ -4,7 +4,7 @@
 //! .key_for("auth/api-key")`:
 //!
 //! * The server secret is held only at startup; the master is derived through
-//!   `kleis::Seal` (same primitive sangdb uses to seal its root secret).
+//!   `kleis::Seal` (same primitive iotadb uses to seal its root secret).
 //! * The path string `"auth/api-key"` distinguishes auth-master from any other
 //!   sealed-credential path so two `Seal::from_seed` instances under different
 //!   seeds cannot collide.

@@ -1713,7 +1713,7 @@ dependencies = [
  "reqwest 0.12.28",
  "ring",
  "rquickjs 0.11.0",
- "sangdb-log",
+ "iotadb-log",
  "serde",
  "serde_json",
  "taskbus-outbox",
@@ -4358,7 +4358,7 @@ dependencies = [
 [[package]]
 name = "kleis"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
+source = "git+https://github.com/webfold-ai/iotadb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
 
 [[package]]
 name = "kv-log-macro"
@@ -7460,9 +7460,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "sangdb-log"
+name = "iotadb-log"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
+source = "git+https://github.com/webfold-ai/iotadb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
 
 [[package]]
 name = "sangsec"
@@ -8976,7 +8976,7 @@ name = "taskq"
 version = "0.1.0"
 source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98ba7be2b2ad"
 dependencies = [
- "sangdb-log",
+ "iotadb-log",
  "taskq-core",
 ]
 
