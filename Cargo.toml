@@ -172,7 +172,11 @@ strip = "debuginfo"
 incremental = false
 
 [profile.dev]
-debug = "line-tables-only"
+# The default dev profile writes full debug info into every dependency artifact: this crate's
+# dev build alone was 11 GB, and a sibling service's target dir reached 16 GB the same way. The
+# dev profile is for COMPILING and RUNNING, not for stepping through a dependency; a build
+# that wants line tables asks for them explicitly (RUSTFLAGS="-C debuginfo=1").
+debug = 0
 
 [profile.bench]
 debug = 0

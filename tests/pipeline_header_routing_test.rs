@@ -36,6 +36,7 @@ fn create_test_config_with_multiple_pipelines() -> GatewayConfig {
     };
 
     GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![provider],
         models: vec![model],

@@ -124,6 +124,7 @@ fn test_openapi_components_present() {
 async fn test_router_creation_no_conflicts() {
     // Create a basic configuration for testing
     let config = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test-provider".to_string(),

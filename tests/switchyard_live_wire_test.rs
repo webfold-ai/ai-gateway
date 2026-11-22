@@ -42,6 +42,7 @@ fn switchyard_config(mock_base_url: &str) -> GatewayConfig {
     model_params.insert("tier".to_string(), "small".to_string());
 
     GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "mock-openai-compatible".to_string(),
@@ -184,6 +185,7 @@ async fn switchyard_router_reaches_the_real_minimax_endpoint() {
     model_params.insert("tier".to_string(), "small".to_string());
 
     let config = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "minimax".to_string(),

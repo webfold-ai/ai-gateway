@@ -8,6 +8,7 @@ use std::sync::Arc;
 async fn test_router_integration_flow() {
     // Test 1: Empty configuration
     let empty_config = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![],
         models: vec![],
@@ -21,6 +22,7 @@ async fn test_router_integration_flow() {
 
     // Test 2: Valid configuration
     let valid_config = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test-provider".to_string(),
@@ -62,6 +64,7 @@ async fn test_router_integration_flow() {
 
     // Test 6: Invalid configuration rejection
     let invalid_config = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test-provider".to_string(),
@@ -94,6 +97,7 @@ async fn test_router_integration_flow() {
 
     // Test 7: Multiple pipeline configuration
     let multi_pipeline_config = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test-provider".to_string(),
@@ -157,6 +161,7 @@ async fn test_router_integration_flow() {
 #[tokio::test]
 async fn test_concurrent_configuration_updates() {
     let initial_config = GatewayConfig {
+        api_keys: vec![],
         general: None,
         providers: vec![Provider {
             key: "test-provider".to_string(),
@@ -188,7 +193,8 @@ async fn test_concurrent_configuration_updates() {
         let handle = tokio::spawn(async move {
             // Create a slightly different configuration for each task
             let config = GatewayConfig {
-                general: None,
+                api_keys: vec![],
+        general: None,
                 providers: vec![Provider {
                     key: format!("provider-{}", i),
                     r#type: ProviderType::OpenAI,
