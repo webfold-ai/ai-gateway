@@ -67,8 +67,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .with_state(state)
         // artifact_routes merge TEMPORARILY disabled: it depends on
         // conduit::artifact, which conduit itself has disabled upstream
-        // (conduit/src/lib.rs) because it pulls in `bedrock`, currently
-        // broken by unrelated sangdb API drift. Restore both together once
+        // (conduit/src/lib.rs) because it pulls in `the ops stack`, currently
+        // broken by unrelated the store API drift. Restore both together once
         // that's fixed -- see conduit/src/lib.rs for the tracking comment.
         // .merge(crate::artifact_routes::router())
 }

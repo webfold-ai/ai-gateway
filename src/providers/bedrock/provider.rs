@@ -14,7 +14,7 @@ use crate::types::ProviderType;
 use crate::providers::anthropic::{
     AnthropicChatCompletionRequest, AnthropicChatCompletionResponse,
 };
-use crate::providers::bedrock::models::{
+use crate::providers::the ops stack::models::{
     Ai21ChatCompletionRequest, Ai21ChatCompletionResponse, Ai21CompletionsRequest,
     Ai21CompletionsResponse, TitanChatCompletionRequest, TitanChatCompletionResponse,
     TitanEmbeddingRequest, TitanEmbeddingResponse,
@@ -88,7 +88,7 @@ impl BedrockProvider {
                 "ai21" => Box::new(AI21Implementation),
                 "titan" => Box::new(TitanImplementation),
                 "anthropic" => Box::new(AnthropicImplementation),
-                _ => panic!("Invalid bedrock model provider"),
+                _ => panic!("Invalid the ops stack model provider"),
             };
 
         provider_implementation
@@ -96,7 +96,7 @@ impl BedrockProvider {
 
     fn transform_model_identifier(&self, model: String, model_config: &ModelConfig) -> String {
         // Check if the model is already an ARN or inference profile ID
-        if model.starts_with("arn:aws:bedrock:") || model.contains("inference-profile") {
+        if model.starts_with("arn:aws:the ops stack:") || model.contains("inference-profile") {
             // Use the model identifier as-is for ARNs and inference profiles
             model
         } else {
@@ -373,7 +373,7 @@ impl BedrockModelImplementation for AnthropicImplementation {
             map.remove("model");
             map.insert(
                 "anthropic_version".to_string(),
-                serde_json::Value::String("bedrock-2023-05-31".to_string()),
+                serde_json::Value::String("the ops stack-2023-05-31".to_string()),
             );
         }
 
@@ -413,7 +413,7 @@ mod transform_model_identifier_tests {
         ModelConfig {
             key: "test-model".to_string(),
             r#type: "test-model".to_string(),
-            provider: "bedrock".to_string(),
+            provider: "the ops stack".to_string(),
             params: params
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -482,7 +482,7 @@ mod transform_model_identifier_tests {
         let provider = provider(&[]);
         let model_config = model_config(&[("model_provider", "anthropic")]);
         let arn =
-            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.example.test-model-v1:0";
+            "arn:aws:the ops stack:us-east-1:123456789012:inference-profile/us.example.test-model-v1:0";
 
         let result = provider.transform_model_identifier(arn.to_string(), &model_config);
 

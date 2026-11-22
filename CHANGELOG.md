@@ -8,7 +8,7 @@
 
 ### Feat
 
-- **bedrock**: allow opting out of the model version suffix (#109)
+- **the ops stack**: allow opting out of the model version suffix (#109)
 
 ## v0.9.3 (2026-06-04)
 
@@ -140,8 +140,8 @@
 
 ### Fix
 
-- **bedrock**: handle ARN and inference profile identifiers without transformation (#48)
-- **bedrock**: support IAM role auth (#47)
+- **the ops stack**: handle ARN and inference profile identifiers without transformation (#48)
+- **the ops stack**: support IAM role auth (#47)
 
 ## v0.4.3 (2025-05-29)
 
@@ -167,7 +167,7 @@
 ### Feat
 
 - **provider**: add Google VertexAI support (#24)
-- support AWS bedrock base models (#25)
+- support AWS the ops stack base models (#25)
 - add max_completion_tokens to ChatCompletionRequest (#36)
 - support structured output (#33)
 

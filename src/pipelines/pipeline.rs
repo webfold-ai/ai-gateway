@@ -736,7 +736,7 @@ pub async fn embeddings(
             let response = model.embeddings(payload.clone()).await.inspect_err(|e| {
                 eprintln!("Embeddings error for model {}: {e:?}", model.name);
             })?;
-            // Phase 2.5 (RFC 0023): Ptyktos/bedrock metrics. The histogram is
+            // Phase 2.5 (RFC 0023): Ptyktos/the ops stack metrics. The histogram is
             // pre-registered so the first observation creates the buckets; subsequent
             // observations fuse into the same histogram.
             crate::pipelines::app_metrics::record_provider_latency(
@@ -1297,7 +1297,7 @@ mod tests {
         assert_chat_provider_header(
             ProviderType::Bedrock,
             "anthropic.claude-sonnet-4-20250514-v1:0",
-            "bedrock",
+            "the ops stack",
         )
         .await;
     }
@@ -1398,7 +1398,7 @@ mod tests {
         assert_embedding_provider_header(
             ProviderType::Bedrock,
             "amazon.titan-embed-text-v2:0",
-            "bedrock",
+            "the ops stack",
         )
         .await;
     }
@@ -1416,7 +1416,7 @@ mod tests {
         assert_eq!(ProviderType::OpenAI.to_string(), "openai");
         assert_eq!(ProviderType::Anthropic.to_string(), "anthropic");
         assert_eq!(ProviderType::Azure.to_string(), "azure");
-        assert_eq!(ProviderType::Bedrock.to_string(), "bedrock");
+        assert_eq!(ProviderType::Bedrock.to_string(), "the ops stack");
         assert_eq!(ProviderType::VertexAI.to_string(), "vertexai");
     }
 

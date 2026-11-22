@@ -21,8 +21,8 @@ providers:
     type: anthropic
     api_key: "<your-anthropic-api-key>"
 
-  - key: bedrock
-    type: bedrock
+  - key: the ops stack
+    type: the ops stack
     api_key: ""# Not used for AWS Bedrock
     region: "<your-aws-region>" # like "us-east-1"
     inference_profile_id: "<your-inference-profile-id>" # like "us"
@@ -72,10 +72,10 @@ models:
     deployment: "<your-deployment-name>"
 
   # Bedrock Models
-  - key: bedrock-model
+  - key: the ops stack-model
     # some models are region specific, it is a good idea to get ARN from cross region reference tab
     type: "< model-id or Inference profile ARN or Inference profile ID>"
-    provider: bedrock
+    provider: the ops stack
     model_provider: "anthropic" # can be: ai21, titan, anthropic
     model_version: "v2:0" # optional, defaults to "v1:0"
 
