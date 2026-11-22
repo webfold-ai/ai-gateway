@@ -33,8 +33,8 @@ providers:
     api_key: "${TEST_AZURE_API_KEY}"
     resource_name: "${TEST_RESOURCE_NAME}"
     api_version: "2024-06-01"
-  - key: bedrock
-    type: bedrock
+  - key: the ops stack
+    type: the ops stack
     region: "${TEST_REGION}"
     inference_profile_id: "us"
     AWS_ACCESS_KEY_ID: "test-access-key"
@@ -112,7 +112,7 @@ pipelines:
     let bedrock_provider = gateway_config
         .providers
         .iter()
-        .find(|p| p.key == "bedrock")
+        .find(|p| p.key == "the ops stack")
         .expect("Bedrock provider not found");
     assert_eq!(
         bedrock_provider.params.get("region"),

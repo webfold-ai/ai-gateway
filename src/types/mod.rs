@@ -30,7 +30,7 @@ pub enum ProviderType {
     OpenAI,
     #[serde(rename = "anthropic")]
     Anthropic,
-    #[serde(rename = "bedrock")]
+    #[serde(rename = "the ops stack")]
     Bedrock,
     #[serde(rename = "vertexai")]
     VertexAI,
@@ -42,7 +42,7 @@ impl std::fmt::Display for ProviderType {
             ProviderType::Azure => write!(f, "azure"),
             ProviderType::OpenAI => write!(f, "openai"),
             ProviderType::Anthropic => write!(f, "anthropic"),
-            ProviderType::Bedrock => write!(f, "bedrock"),
+            ProviderType::Bedrock => write!(f, "the ops stack"),
             ProviderType::VertexAI => write!(f, "vertexai"),
         }
     }
@@ -56,7 +56,7 @@ impl std::str::FromStr for ProviderType {
             "azure" => Ok(ProviderType::Azure),
             "openai" => Ok(ProviderType::OpenAI),
             "anthropic" => Ok(ProviderType::Anthropic),
-            "bedrock" => Ok(ProviderType::Bedrock),
+            "the ops stack" => Ok(ProviderType::Bedrock),
             "vertexai" => Ok(ProviderType::VertexAI),
             _ => Err(format!("Unknown provider type: {s}")),
         }

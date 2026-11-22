@@ -1,4 +1,4 @@
-//! `CountLM` — the fold-model: a byte language model whose entire state IS a [`hashtrinity::Table`].
+//! `CountLM` — the fold-model: a byte language model whose entire state IS a [`apeiron::Table`].
 //!
 //! The Table's CPU face is a hashmap; its GPU face (`crate::gpu`) is quantized compute; this is its
 //! **learning** face. Training is the count/accumulate merge over the suffix filtration (one pass,
@@ -23,7 +23,7 @@
 //! let _next = r.generate(b"the ", 32);    // the spinor loop, O(order)/byte
 //! ```
 
-use apeiron::map::hashtrinity::Table;
+use apeiron::map::apeiron::Table;
 
 /// The flat count state: `(order, packed-context, byte) → occurrence count`. The suffix filtration
 /// as one Table; the fold is [`Table::add`] on the `Copy` key (foldhash, no `String`, no per-token
@@ -38,7 +38,7 @@ type Dist = Table<(u8, u64), Vec<(u16, i32)>>;
 /// **Order is NOT bounded by 8.** For a context of ≤8 bytes the pack is LOSSLESS (a bijection
 /// into the u64 — exact, zero collisions, and `drop_oldest` masks the high byte for the KN
 /// continuation trick). Above 8 it is a rolling FNV hash of the whole window — the same key the
-/// hashtrinity Table is built to carry, so the context reaches as far as you want (chunk to
+/// apeiron Table is built to carry, so the context reaches as far as you want (chunk to
 /// tokens and each unit is a word; the "8" was only ever the lossless-pack ceiling, not the
 /// architecture). Low orders stay lossless (where collisions would hurt); the long lanes are
 /// exact-match-or-back-off (a seen long context fires, else the KN base carries it).
@@ -113,7 +113,7 @@ fn bump(mut old: Vec<(u16, i32)>, new: Vec<(u16, i32)>) -> Vec<(u16, i32)> {
     old
 }
 
-/// **The merge as a commutative monoid** — this is the bound `bedrock::runtime::cluster::Cluster::preduce`
+/// **The merge as a commutative monoid** — this is the bound `the ops stack::runtime::cluster::Cluster::preduce`
 /// requires (`M: Sum`), so a distributed fold is `pmap_at(fold shard)` then `preduce(merge)` with
 /// nothing new to write. Schedule-freedom is proven on both sides and they are the same fact:
 /// `Web.preduce_schedule_free` (the aggregate does not depend on which order nodes respond) is
@@ -139,7 +139,7 @@ impl std::iter::Sum for CountLM {
 
 /// The fold-model's mutable training state — the counts, exactly mergeable and unfoldable.
 ///
-/// `Clone` is what lets a `CountLM` be a cluster node state: `bedrock::runtime::cluster::Cluster` requires
+/// `Clone` is what lets a `CountLM` be a cluster node state: `the ops stack::runtime::cluster::Cluster` requires
 /// `S: Clone + Send` for `pmap_at`, and `preduce` maps `&S → M` to sum. The clone is a Table copy,
 /// paid once per node per sweep — cheap next to the fold it carries.
 #[derive(Clone)]
@@ -255,7 +255,7 @@ impl CountLM {
     /// Serialize the trained counts to the `.seed` **collapse** — the `x=B/U` operation
     /// (`theory/SEED_SPEC.md`: one primitive, three faces — this is the *lossless* face, the exact
     /// residual entropy-coded; quantization is the *lossy* face of the same collapse). The counts
-    /// (as integer columns) go through [`hashtrinity::codec`]'s context-mixing coder, so the `.seed` is
+    /// (as integer columns) go through [`apeiron::codec`]'s context-mixing coder, so the `.seed` is
     /// compressed, not a raw dump. Requires the `codec` feature (the collapse itself). Layout:
     /// `HTCLM01` magic + order + `(order, packed-ctx, byte, count)` entries, then `codec::compress`.
     #[cfg(feature = "codec")]
@@ -305,7 +305,7 @@ impl CountLM {
     ///
     /// The peer of `seed_bytes` and split out for the same reason: a seed that can only be read
     /// back through the filesystem cannot be a *stored artifact* anywhere else. A caller holding
-    /// the model in a content-addressed store (`bedrock::sangdb`) or receiving one over a wire
+    /// the model in a content-addressed store (`bedrock::iotadb`) or receiving one over a wire
     /// has the bytes and no path to give.
     #[cfg(feature = "codec")]
     pub fn from_seed_bytes(bytes: &[u8]) -> std::io::Result<CountLM> {
