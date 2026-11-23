@@ -26,8 +26,10 @@ use std::sync::Arc;
 
 /// The gate's decision for one request.
 enum Admission {
-    /// Admitted: the credential is good (or the path needs none).
-    Admitted,
+    /// Admitted: the credential is good (or the path needs none). The credential is attached to
+    /// the request the way the axum gate attaches it, so a handler that reads it sees the same
+    /// tenant on both stacks.
+    Admitted(Option<crate::auth::Credential>),
     /// Refused, with this status.
     Refused(StatusCode),
 }
@@ -67,7 +69,7 @@ fn ct_eq_hex(a: &str, b: &str) -> bool {
 /// The gate: one request in, one decision out.
 fn admit(state: &AppState, req: &Request) -> Admission {
     if !req.uri().path().starts_with("/api/v1") {
-        return Admission::Admitted;
+        return Admission::Admitted(None);
     }
     let Some(raw_key) = bearer_from_headers(req) else {
         return Admission::Refused(StatusCode::UNAUTHORIZED);
@@ -77,21 +79,21 @@ fn admit(state: &AppState, req: &Request) -> Admission {
             // The trusted platform proxy presents its private bearer WITH a verified tenant
             // header. Without a valid tenant, the credential is not usable.
             return match tenant_header(req) {
-                Some(tenant) if crate::auth::valid_platform_tenant(&tenant) => Admission::Admitted,
+                Some(tenant) if crate::auth::valid_platform_tenant(&tenant) => {
+                    Admission::Admitted(Some(crate::auth::Credential {
+                        tenant_id: tenant,
+                        allowed_models: None,
+                    }))
+                }
                 _ => Admission::Refused(StatusCode::UNAUTHORIZED),
             };
         }
     }
     // Any other credential is an API key from the table: the SAME resolution the axum gate
     // does (one HMAC plus one lookup), so the two stacks cannot drift on what a valid key is.
-    if state
-        .api_keys
-        .resolve(&raw_key, &state.api_keys_secret)
-        .is_some()
-    {
-        Admission::Admitted
-    } else {
-        Admission::Refused(StatusCode::UNAUTHORIZED)
+    match state.api_keys.resolve(&raw_key, &state.api_keys_secret) {
+        Some(credential) => Admission::Admitted(Some(credential.clone())),
+        None => Admission::Refused(StatusCode::UNAUTHORIZED),
     }
 }
 
@@ -104,7 +106,14 @@ fn auth_layer(state: Arc<AppState>) -> impl Fn(BoxHandler) -> BoxHandler + Send 
             let inner = Arc::clone(&inner);
             Box::pin(async move {
                 match admit(&state, &req) {
-                    Admission::Admitted => inner(req).await,
+                    Admission::Admitted(credential) => {
+                        let mut req = req;
+                        if let Some(credential) = credential {
+                            req.extensions_mut()
+                                .insert(crate::auth::AuthedCredential(credential));
+                        }
+                        inner(req).await
+                    }
                     Admission::Refused(status) => Response::new(status, Vec::new()),
                 }
             })
@@ -115,10 +124,7 @@ fn auth_layer(state: Arc<AppState>) -> impl Fn(BoxHandler) -> BoxHandler + Send 
 
 /// The operator surface, plus the pipeline nested under `/api/v1`.
 #[must_use]
-pub fn create_servelet_router(
-    state: Arc<AppState>,
-    pipeline: servelet_router::Router,
-) -> servelet_router::Router {
+pub fn create_servelet_router(state: Arc<AppState>) -> servelet_router::Router {
     let health = |_req: Request| async {
         let mut response = Response::new(StatusCode::OK, "Working!".to_string());
         response.headers_mut().insert(
@@ -137,8 +143,28 @@ pub fn create_servelet_router(
         );
         response
     };
+    let metrics_state = Arc::clone(&state);
+    let metrics = move |_req: Request| {
+        let state = Arc::clone(&metrics_state);
+        async move {
+            // The application-level metrics (the Ptyktos-native renderer) are here. The
+            // HTTP-level metrics the axum surface publishes come from axum-prometheus, which
+            // has no servelet equivalent yet - that gap is named, not hidden.
+            let out = state.app_metrics.render();
+            let mut response = Response::new(StatusCode::OK, out.into_bytes());
+            response.headers_mut().insert(
+                "content-type",
+                servelet_core::HeaderValue::from_static("text/plain; version=0.0.4"),
+            );
+            response
+        }
+    };
+
+    let pipeline = crate::pipelines::servelet_surface::create_servelet_pipeline(Arc::clone(&state));
+
     servelet_router::Router::new()
         .get("/health", health)
+        .get("/metrics", metrics)
         .get("/api-docs/openapi.json", openapi)
         .nest("/api/v1", pipeline)
         .layer(auth_layer(state))
