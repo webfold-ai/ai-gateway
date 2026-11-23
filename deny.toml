@@ -73,21 +73,6 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = [
-    "https://github.com/Ptyktos/*",
-    "https://gitlab.tas.twn.network/twn/ptyktos/*",
-    "https://github.com/sanguinehost/*",
-    "https://github.com/sang-codspeed/*",
-    "https://github.com/nautilus-modelfold/*",
-    "https://github.com/orhun/*",
-]
-
-# Local path-deps are the canonical Ptyktos substrate path; the [patch]
-# section of Cargo.toml maps all git-dep fetches to local paths. Block
-# crates-io fetches of substrate crates explicitly:
-unknown-git = "deny"
-
-# caretakers routes Ptyktos's release-management through caretaker
-# (forge-neutral maintenance control plane); the Ptyktos forge
-# (`https://github.com/Ptyktos/*`) is the trusted source.
-allow-org = "Ptyktos"
+# Git dependencies come from the two Webfold forges only (organisation-wide allow, not per-URL wildcards,
+# which cargo-deny does not support).
+allow-org = { github = ["Ptyktos", "webfold-ai"] }
