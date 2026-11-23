@@ -19,7 +19,6 @@ use crate::pipelines::pipeline;
 use crate::state::AppState;
 use crate::types::PluginConfig;
 use axum::Json;
-use axum::extract::FromRequest;
 use axum::extract::State;
 use axum::response::IntoResponse;
 use servelet_core::{Request, Response, StatusCode};

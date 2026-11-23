@@ -122,6 +122,33 @@ fn auth_layer(state: Arc<AppState>) -> impl Fn(BoxHandler) -> BoxHandler + Send 
     }
 }
 
+/// A tracing layer: one span per request, the way the axum surface's TraceLayer had one.
+///
+/// The span carries the method, the path and the status - the three things the axum surface's
+/// spans carried - so a log line reads the same on both stacks.
+fn tracing_layer() -> impl Fn(BoxHandler) -> BoxHandler + Send + Sync + 'static {
+    move |inner: BoxHandler| {
+        let handler: BoxHandler = Arc::new(move |req: Request| {
+            let inner = Arc::clone(&inner);
+            let method = req.method.as_str().to_string();
+            let path = req.uri.path().to_string();
+            Box::pin(async move {
+                let started = std::time::Instant::now();
+                let response = inner(req).await;
+                tracing::info!(
+                    method = %method,
+                    path = %path,
+                    status = response.status.as_u16(),
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "request"
+                );
+                response
+            })
+        });
+        handler
+    }
+}
+
 /// The operator surface, plus the pipeline nested under `/api/v1`.
 #[must_use]
 pub fn create_servelet_router(state: Arc<AppState>) -> servelet_router::Router {
@@ -167,5 +194,6 @@ pub fn create_servelet_router(state: Arc<AppState>) -> servelet_router::Router {
         .get("/metrics", metrics)
         .get("/api-docs/openapi.json", openapi)
         .nest("/api/v1", pipeline)
+        .layer(tracing_layer())
         .layer(auth_layer(state))
 }
