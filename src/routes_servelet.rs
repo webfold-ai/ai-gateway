@@ -149,6 +149,52 @@ fn tracing_layer() -> impl Fn(BoxHandler) -> BoxHandler + Send + Sync + 'static 
     }
 }
 
+/// The HTTP-level metrics layer.
+///
+/// The axum surface published its request counts and latencies through axum-prometheus; this
+/// layer publishes the same two measurements into the SAME registry the `/metrics` endpoint
+/// already renders, so a scraper sees one exposition with the HTTP numbers and the application
+/// numbers side by side - the axum surface's two sources, in one.
+fn metrics_layer(
+    state: Arc<AppState>,
+) -> impl Fn(BoxHandler) -> BoxHandler + Send + Sync + 'static {
+    move |inner: BoxHandler| {
+        let state = Arc::clone(&state);
+        let handler: BoxHandler = Arc::new(move |req: Request| {
+            let state = Arc::clone(&state);
+            let inner = Arc::clone(&inner);
+            Box::pin(async move {
+                let started = std::time::Instant::now();
+                let method = req.method.as_str().to_string();
+                let path = req.uri.path().to_string();
+                let response = inner(req).await;
+                let status = response.status.as_u16().to_string();
+                let elapsed = started.elapsed().as_secs_f64();
+                state.app_metrics.counter_with(
+                    "gateway_http_requests_total",
+                    &[
+                        ("method", method.as_str()),
+                        ("path", path.as_str()),
+                        ("status", status.as_str()),
+                    ],
+                );
+                state
+                    .app_metrics
+                    .histogram_with(
+                        "gateway_http_request_duration_seconds",
+                        &[
+                            0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
+                        ],
+                        &[("method", method.as_str()), ("path", path.as_str())],
+                    )
+                    .observe(elapsed);
+                response
+            })
+        });
+        handler
+    }
+}
+
 /// The operator surface, plus the pipeline nested under `/api/v1`.
 #[must_use]
 pub fn create_servelet_router(state: Arc<AppState>) -> servelet_router::Router {
@@ -195,5 +241,6 @@ pub fn create_servelet_router(state: Arc<AppState>) -> servelet_router::Router {
         .get("/api-docs/openapi.json", openapi)
         .nest("/api/v1", pipeline)
         .layer(tracing_layer())
+        .layer(metrics_layer(Arc::clone(&state)))
         .layer(auth_layer(state))
 }

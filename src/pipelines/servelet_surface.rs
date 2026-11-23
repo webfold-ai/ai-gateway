@@ -106,30 +106,72 @@ async fn read_payload<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T
     }
 }
 
+/// The axum response, as a servelet STREAMING response.
+///
+/// The body is not read into memory: it is pumped into the channel that servelet-h1's
+/// `streaming` attaches to the response, and the wire writer sends each chunk as it arrives.
+async fn streaming_response(response: axum::response::Response) -> Response {
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.into_body();
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, String>>(16);
+    tokio::spawn(async move {
+        use futures::StreamExt;
+        let mut stream = body.into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(bytes) => {
+                    if sender.send(Ok(bytes.to_vec())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = sender.send(Err(error.to_string())).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut out = Response::new(
+        servelet_core::StatusCode::from_u16(status.as_u16())
+            .unwrap_or(servelet_core::StatusCode::INTERNAL_SERVER_ERROR),
+        Vec::new(),
+    );
+    for (name, value) in headers.iter() {
+        if let Ok(text) = std::str::from_utf8(value.as_bytes()) {
+            out.headers_mut()
+                .insert(name.as_str(), servelet_core::HeaderValue::from(text));
+        }
+    }
+    servelet_h1::streaming(out, receiver)
+}
+
 /// `POST /chat/completions`.
 async fn chat_completions(state: Arc<AppState>, req: Request) -> Response {
     let models = current_models(&state);
     if models.is_empty() {
-        return Response::new(StatusCode::NOT_FOUND, Vec::new());
+        return no_config();
     }
     let payload: ChatCompletionRequest = match read_payload::<ChatCompletionRequest>(&req).await {
         Ok(payload) => payload,
         Err(refusal) => return refusal,
     };
-    // Streaming is NOT served here yet: servelet's response body is a byte buffer, so an SSE
-    // answer would be buffered into one chunk and the client would stop seeing tokens as they
-    // arrive. The request is refused with a clear status rather than answered wrongly.
-    if payload.stream == Some(true) {
-        return Response::new(
-            servelet_core::StatusCode::from_u16(501)
-                .unwrap_or(servelet_core::StatusCode::INTERNAL_SERVER_ERROR),
-            br#"{"error":"streaming is not served by the servelet surface yet"}"#.to_vec(),
-        );
-    }
     let registry = state.model_registry();
+    let streaming = payload.stream == Some(true);
     let outcome = pipeline::chat_completions(State(registry), Json(payload), models).await;
     match outcome {
-        Ok(response) => axum_to_servelet(response.into_response()).await,
+        Ok(response) => {
+            let response = response.into_response();
+            if streaming {
+                // The handler's body is a stream. It is drained into servelet-h1's streaming
+                // body, which `serve_connection` writes chunked as each chunk arrives - so the
+                // client sees the tokens as they are produced, not at the end.
+                streaming_response(response).await
+            } else {
+                axum_to_servelet(response).await
+            }
+        }
         Err(status) => Response::new(
             servelet_core::StatusCode::from_u16(status.as_u16())
                 .unwrap_or(servelet_core::StatusCode::INTERNAL_SERVER_ERROR),
@@ -142,7 +184,7 @@ async fn chat_completions(state: Arc<AppState>, req: Request) -> Response {
 async fn completions(state: Arc<AppState>, req: Request) -> Response {
     let models = current_models(&state);
     if models.is_empty() {
-        return Response::new(StatusCode::NOT_FOUND, Vec::new());
+        return no_config();
     }
     let payload: CompletionRequest = match read_payload::<CompletionRequest>(&req).await {
         Ok(payload) => payload,
@@ -157,7 +199,7 @@ async fn completions(state: Arc<AppState>, req: Request) -> Response {
 async fn embeddings(state: Arc<AppState>, req: Request) -> Response {
     let models = current_models(&state);
     if models.is_empty() {
-        return Response::new(StatusCode::NOT_FOUND, Vec::new());
+        return no_config();
     }
     let payload: EmbeddingsRequest = match read_payload::<EmbeddingsRequest>(&req).await {
         Ok(payload) => payload,
@@ -171,6 +213,9 @@ async fn embeddings(state: Arc<AppState>, req: Request) -> Response {
 /// `GET /models`: the model list, exactly as the axum route answers it.
 async fn models(state: Arc<AppState>, _req: Request) -> Response {
     let available = current_models(&state);
+    if available.is_empty() {
+        return no_config();
+    }
     let registry = state.model_registry();
     let info = registry.get_filtered_model_info(&available);
     let body = crate::wire::render(&info).unwrap_or_else(|_| b"[]".to_vec());
@@ -181,6 +226,32 @@ async fn models(state: Arc<AppState>, _req: Request) -> Response {
     );
     response
 }
+
+/// The answer when there is no configuration: 404 with an empty body.
+///
+/// The axum surface's no-config router answers exactly that for every path it is given, and
+/// the pipeline's own routes answer it too when the model list is empty - so the two stacks
+/// agree on what "no configuration" looks like, byte for byte.
+fn no_config() -> Response {
+    Response::new(servelet_core::StatusCode::NOT_FOUND, Vec::new())
+}
+
+/// The answer when the path is one of ours but the method is not: 405 with an empty body.
+///
+/// axum says 405 for a known path with the wrong method; servelet's router falls through to
+/// its fallback, so the distinction is made here - the same rule, stated in the router that
+/// serves it.
+fn method_not_allowed() -> Response {
+    Response::new(servelet_core::StatusCode::METHOD_NOT_ALLOWED, Vec::new())
+}
+
+/// The routes this pipeline has, with the method each one answers.
+const ROUTES: &[(&str, &str)] = &[
+    ("/models", "GET"),
+    ("/chat/completions", "POST"),
+    ("/completions", "POST"),
+    ("/embeddings", "POST"),
+];
 
 /// The pipeline's routes, on servelet.
 #[must_use]
@@ -206,5 +277,16 @@ pub fn create_servelet_pipeline(state: Arc<AppState>) -> servelet_router::Router
         .post("/embeddings", move |req: Request| {
             let state = Arc::clone(&embeddings_state);
             async move { embeddings(state, req).await }
+        })
+        .fallback(move |req: Request| {
+            let method = req.method.as_str().to_string();
+            let path = req.uri.path().to_string();
+            async move {
+                // A known path with the wrong method is 405; anything else is 404.
+                match ROUTES.iter().find(|(route, _)| *route == path) {
+                    Some((_, route_method)) if *route_method != method => method_not_allowed(),
+                    _ => no_config(),
+                }
+            }
         })
 }
