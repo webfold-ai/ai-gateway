@@ -194,7 +194,7 @@ async fn test_concurrent_configuration_updates() {
             // Create a slightly different configuration for each task
             let config = GatewayConfig {
                 api_keys: vec![],
-        general: None,
+                general: None,
                 providers: vec![Provider {
                     key: format!("provider-{}", i),
                     r#type: ProviderType::OpenAI,

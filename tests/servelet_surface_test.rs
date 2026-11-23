@@ -47,11 +47,7 @@ fn test_config() -> GatewayConfig {
 }
 
 /// The axum surface's answer to one request.
-async fn axum_answer(
-    router: &axum::Router,
-    method: &str,
-    path: &str,
-) -> (u16, Vec<u8>) {
+async fn axum_answer(router: &axum::Router, method: &str, path: &str) -> (u16, Vec<u8>) {
     let request = axum::http::Request::builder()
         .method(method)
         .uri(path)
@@ -73,10 +69,13 @@ async fn servelet_answer(state: &Arc<AppState>, method: &str, path: &str) -> (u1
         &state.current_config().pipelines[0],
         &state.model_registry(),
     );
-    let router = create_servelet_router(Arc::clone(state), create_servelet_pipeline(
-        &state.current_config().pipelines[0],
-        Arc::clone(&state.model_registry()),
-    ));
+    let router = create_servelet_router(
+        Arc::clone(state),
+        create_servelet_pipeline(
+            &state.current_config().pipelines[0],
+            Arc::clone(&state.model_registry()),
+        ),
+    );
     let _ = pipeline;
     let mut request = servelet_core::Request::new(
         if method == "GET" {

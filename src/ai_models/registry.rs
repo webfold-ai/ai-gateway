@@ -53,7 +53,10 @@ impl ModelRegistry {
         // silently dropped — same convention as the model map above.
         let mut by_type: HashMap<String, Vec<Arc<ModelInstance>>> = HashMap::new();
         for model in models.values() {
-            by_type.entry(model.model_type.clone()).or_default().push(model.clone());
+            by_type
+                .entry(model.model_type.clone())
+                .or_default()
+                .push(model.clone());
         }
         let mut pools: HashMap<String, Arc<ProviderPool>> = HashMap::new();
         for (model_type, candidates) in by_type {
@@ -69,10 +72,7 @@ impl ModelRegistry {
                     provider: m.provider.clone(),
                 })
                 .collect();
-            pools.insert(
-                model_type,
-                Arc::new(ProviderPool::new(provider_candidates)),
-            );
+            pools.insert(model_type, Arc::new(ProviderPool::new(provider_candidates)));
         }
 
         Ok(Self {
@@ -236,7 +236,10 @@ mod tests {
 
     fn model_cfg(key: &str, model_type: &str, provider_key: &str) -> ModelConfig {
         let mut params = HashMap::new();
-        params.insert("base_url".to_string(), format!("https://{provider_key}.example.com"));
+        params.insert(
+            "base_url".to_string(),
+            format!("https://{provider_key}.example.com"),
+        );
         ModelConfig {
             key: key.to_string(),
             r#type: model_type.to_string(),
@@ -260,8 +263,8 @@ mod tests {
         let mut by_type: HashMap<String, Vec<Arc<ModelInstance>>> = HashMap::new();
         for cfg in &model_configs {
             // Resolve the mock for this config (mirrors `ProviderRegistry::get`).
-            let provider = Arc::new(MockProvider::new(&provider_cfg(&cfg.provider)))
-                as Arc<dyn Provider>;
+            let provider =
+                Arc::new(MockProvider::new(&provider_cfg(&cfg.provider))) as Arc<dyn Provider>;
             let instance = Arc::new(ModelInstance {
                 name: cfg.key.clone(),
                 model_type: cfg.r#type.clone(),
@@ -294,20 +297,36 @@ mod tests {
         // use the production `ProviderRegistry` at all because the mock is constructable
         // directly and we exercise the pool-building logic only.
         let _ = provider_keys;
-        ModelRegistry { models, pools, app_metrics: Arc::new(Registry::new()) }
+        ModelRegistry {
+            models,
+            pools,
+            app_metrics: Arc::new(Registry::new()),
+        }
     }
 
     #[test]
     fn two_providers_same_model_type_build_one_pool_with_two_candidates() {
         let registry = build_registry(
             vec![
-                model_cfg("gpt-4-embeddings-east", "text-embedding-3-large", "openai-east"),
-                model_cfg("gpt-4-embeddings-west", "text-embedding-3-large", "openai-west"),
+                model_cfg(
+                    "gpt-4-embeddings-east",
+                    "text-embedding-3-large",
+                    "openai-east",
+                ),
+                model_cfg(
+                    "gpt-4-embeddings-west",
+                    "text-embedding-3-large",
+                    "openai-west",
+                ),
             ],
             &["openai-east", "openai-west"],
         );
 
-        assert_eq!(registry.pool_count(), 1, "two configs with the same model_type collapse into one pool");
+        assert_eq!(
+            registry.pool_count(),
+            1,
+            "two configs with the same model_type collapse into one pool"
+        );
         let pool = registry
             .pool_for_model_type("text-embedding-3-large")
             .expect("pool exists");
@@ -328,8 +347,8 @@ mod tests {
         // deterministic on the round-robin counter, so we can assert exact counts.
         let mut counts: HashMap<String, usize> = HashMap::new();
         for _ in 0..6 {
-            let m = pick_model(&registry, "gpt-4", LoadBalance::RoundRobin, "k")
-                .expect("model picked");
+            let m =
+                pick_model(&registry, "gpt-4", LoadBalance::RoundRobin, "k").expect("model picked");
             *counts.entry(m.name.clone()).or_insert(0) += 1;
         }
         assert_eq!(counts.len(), 2, "round-robin hits both candidates");
@@ -339,10 +358,7 @@ mod tests {
 
     #[test]
     fn pick_model_returns_none_for_unknown_model_type() {
-        let registry = build_registry(
-            vec![model_cfg("gpt-4", "gpt-4", "openai")],
-            &["openai"],
-        );
+        let registry = build_registry(vec![model_cfg("gpt-4", "gpt-4", "openai")], &["openai"]);
         let m = pick_model(&registry, "claude-3", LoadBalance::RoundRobin, "k");
         assert!(m.is_none(), "unknown model_type yields None, not a panic");
     }

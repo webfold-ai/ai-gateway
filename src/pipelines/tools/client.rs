@@ -7,11 +7,11 @@
 //! Ported verbatim from `conduit::client` (github.com/Ptyktos/conduit) — hand-copied, not a live
 //! dependency on conduit, same pattern as this crate's `pipelines::switchyard` port.
 
-use wirefold::Error;
-use apeiron::map::apeiron::Table;
-use serde_json::{json, Value};
+use apeiron::map::hashtrinity::Table;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use wirefold::Error;
 
 #[derive(Error, Debug)]
 pub enum McpError {

@@ -94,7 +94,10 @@ mod transport_impl {
                 .client
                 .post("https://api.anthropic.com/v1/messages")
                 .header(HeaderName::from_static("x-api-key"), self.api_key.as_str())
-                .header(HeaderName::from_static("anthropic-version"), self.version.as_str())
+                .header(
+                    HeaderName::from_static("anthropic-version"),
+                    self.version.as_str(),
+                )
                 .header(
                     HeaderName::from_static("content-type"),
                     HeaderValue::from_static("application/json"),

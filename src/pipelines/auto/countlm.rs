@@ -23,7 +23,7 @@
 //! let _next = r.generate(b"the ", 32);    // the spinor loop, O(order)/byte
 //! ```
 
-use apeiron::map::apeiron::Table;
+use apeiron::map::hashtrinity::Table;
 
 /// The flat count state: `(order, packed-context, byte) → occurrence count`. The suffix filtration
 /// as one Table; the fold is [`Table::add`] on the `Copy` key (foldhash, no `String`, no per-token
@@ -576,11 +576,7 @@ fn kn_refine(d: (f64, f64, f64), p: &mut [f64; 256], t: &[(u16, i32)]) {
 /// source (a hand-built [`Reader`], a future lane) cannot score itself as a merely-bad model.
 #[inline]
 fn floor_keep_nan(x: f64, floor: f64) -> f64 {
-    if x.is_nan() {
-        f64::NAN
-    } else {
-        x.max(floor)
-    }
+    if x.is_nan() { f64::NAN } else { x.max(floor) }
 }
 
 /// The frozen read — modified Kneser–Ney inference over a [`CountLM`]'s counts.
@@ -1130,7 +1126,9 @@ mod tests {
             residue > 0,
             "no zero-count residue ⇒ the key sets were not disjoint; test is vacuous"
         );
-        println!("unfold_read_is_exact_disjoint_keys: residue={residue} live={live} merge moved dist by {moved:.3e}");
+        println!(
+            "unfold_read_is_exact_disjoint_keys: residue={residue} live={live} merge moved dist by {moved:.3e}"
+        );
 
         let after = read_surface(&a.reader(), held);
         assert_eq!(

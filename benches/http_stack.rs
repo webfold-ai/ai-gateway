@@ -55,7 +55,6 @@ fn report(name: &str, samples: &mut [f64]) {
         p99 = p99,
         rps = 1e6 / mean
     );
-
 }
 
 #[tokio::main]
@@ -70,13 +69,15 @@ async fn main() {
         .route("/v1/chat/completions", axum::routing::post(chat))
         .route("/v1/models/{model}", axum::routing::get(models))
         .layer(axum::Extension(shared));
-    let axum_req = || axum::http::Request::builder()
-        .method("POST")
-        .uri("/v1/chat/completions")
-        .header("content-type", "application/json")
-        .header("authorization", "Bearer sk-test")
-        .body(axum::body::Body::from(payload.clone()))
-        .expect("request");
+    let axum_req = || {
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("content-type", "application/json")
+            .header("authorization", "Bearer sk-test")
+            .body(axum::body::Body::from(payload.clone()))
+            .expect("request")
+    };
 
     // ---- servelet: the house stack ----
     let servelet_app = servelet_router::Router::new()
@@ -103,9 +104,7 @@ async fn main() {
         let mut servelet_samples = Vec::with_capacity(REQUESTS);
         for _ in 0..REQUESTS {
             let t = Instant::now();
-            let response = servelet_app
-                .handle(servelet_request(&payload))
-                .await;
+            let response = servelet_app.handle(servelet_request(&payload)).await;
             let _ = response;
             servelet_samples.push(t.elapsed().as_secs_f64() * 1e6);
         }
@@ -131,9 +130,7 @@ async fn chat(
     })
 }
 
-async fn models(
-    axum::extract::Path(model): axum::extract::Path<String>,
-) -> axum::Json<Out> {
+async fn models(axum::extract::Path(model): axum::extract::Path<String>) -> axum::Json<Out> {
     axum::Json(Out {
         object: "model".into(),
         model,
@@ -143,11 +140,18 @@ async fn models(
 
 fn servelet_request(payload: &[u8]) -> servelet_core::Request {
     use servelet_core::{Method, Request, Uri};
-    let mut req = Request::new(Method::POST, "/v1/chat/completions".parse::<Uri>().expect("uri"));
-    req.headers_mut()
-        .insert("content-type", servelet_core::HeaderValue::from_static("application/json"));
-    req.headers_mut()
-        .insert("authorization", servelet_core::HeaderValue::from_static("Bearer sk-test"));
+    let mut req = Request::new(
+        Method::POST,
+        "/v1/chat/completions".parse::<Uri>().expect("uri"),
+    );
+    req.headers_mut().insert(
+        "content-type",
+        servelet_core::HeaderValue::from_static("application/json"),
+    );
+    req.headers_mut().insert(
+        "authorization",
+        servelet_core::HeaderValue::from_static("Bearer sk-test"),
+    );
     req = req.with_body(payload.to_vec());
     req
 }
@@ -186,4 +190,3 @@ async fn models_servelet(req: servelet_core::Request) -> servelet_core::Response
         .unwrap_or_default(),
     )
 }
-

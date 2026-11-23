@@ -131,7 +131,8 @@ impl Provider for OpenAIProvider {
                 })?;
             let status = response.status();
             if status.is_success() {
-                let stream = response.json_array_stream::<ChatCompletionChunk>(stream_buffer_size_bytes());
+                let stream =
+                    response.json_array_stream::<ChatCompletionChunk>(stream_buffer_size_bytes());
                 Ok(ChatCompletionResponse::Stream(stream))
             } else {
                 warn!(

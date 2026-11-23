@@ -111,7 +111,11 @@ impl ProviderPool {
             .map(|_| Arc::new(HealthEstimator::new()))
             .collect();
 
-        ProviderPool { candidates, backends, health }
+        ProviderPool {
+            candidates,
+            backends,
+            health,
+        }
     }
 
     /// Number of registered candidates.
@@ -188,7 +192,9 @@ mod tests {
     #[async_trait]
     impl Provider for MockProvider {
         fn new(_config: &crate::types::Provider) -> Self {
-            MockProvider { kind: ProviderType::OpenAI }
+            MockProvider {
+                kind: ProviderType::OpenAI,
+            }
         }
         fn key(&self) -> String {
             "mock".into()
@@ -245,7 +251,12 @@ mod tests {
         let pool = ProviderPool::new(vec![
             candidate("api.openai.com", 443, 1, "openai"),
             candidate("api.anthropic.com", 443, 1, "anthropic"),
-            candidate("the ops stack-runtime.us-east-1.amazonaws.com", 443, 1, "the ops stack"),
+            candidate(
+                "bedrock-runtime.us-east-1.amazonaws.com",
+                443,
+                1,
+                "the ops stack",
+            ),
         ]);
         let mut seen = std::collections::HashSet::new();
         for _ in 0..6 {
@@ -281,7 +292,12 @@ mod tests {
             candidate("a.example", 443, 1, "a"),
             candidate("b.example", 443, 1, "b"),
         ]);
-        let first = pool.pick(LoadBalance::Consistent, "tenant-7").unwrap().0.kind.clone();
+        let first = pool
+            .pick(LoadBalance::Consistent, "tenant-7")
+            .unwrap()
+            .0
+            .kind
+            .clone();
         for _ in 0..10 {
             let (c, _) = pool.pick(LoadBalance::Consistent, "tenant-7").unwrap();
             assert_eq!(c.kind, first, "same hash_key must land same candidate");

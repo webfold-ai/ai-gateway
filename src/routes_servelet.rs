@@ -128,7 +128,8 @@ pub fn create_servelet_router(
         response
     };
     let openapi = |_req: Request| async {
-        let body = serde_json::to_vec(&crate::openapi::get_openapi_spec()).unwrap_or_else(|_| b"{}".to_vec());
+        let body = serde_json::to_vec(&crate::openapi::get_openapi_spec())
+            .unwrap_or_else(|_| b"{}".to_vec());
         let mut response = Response::new(StatusCode::OK, body);
         response.headers_mut().insert(
             "content-type",
@@ -142,4 +143,3 @@ pub fn create_servelet_router(
         .nest("/api/v1", pipeline)
         .layer(auth_layer(state))
 }
-

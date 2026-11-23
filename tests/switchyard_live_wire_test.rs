@@ -25,7 +25,9 @@
 
 use axum_test::TestServer;
 use hub_lib::state::AppState;
-use hub_lib::types::{GatewayConfig, ModelConfig, Pipeline, PipelineType, PluginConfig, Provider, ProviderType};
+use hub_lib::types::{
+    GatewayConfig, ModelConfig, Pipeline, PipelineType, PluginConfig, Provider, ProviderType,
+};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;

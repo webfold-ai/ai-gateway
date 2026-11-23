@@ -12,7 +12,7 @@
 #[path = "common.rs"]
 mod common;
 
-use common::{probe_chat_completion, ProbeResult, TARGETS};
+use common::{ProbeResult, TARGETS, probe_chat_completion};
 use std::time::Duration;
 
 const REQUEST_COUNT: usize = 100;
@@ -21,8 +21,12 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn main() {
     println!("Real cross-gateway fault-injection probe -- {REQUEST_COUNT} requests per target");
-    println!("against the mock upstream's injected fault rate (see MOCK_FAULT_RATE in docker-compose.gateway-bench.yml).\n");
-    println!("| target | requests | succeeded | client_errors_4xx | server_errors_5xx | unreachable |");
+    println!(
+        "against the mock upstream's injected fault rate (see MOCK_FAULT_RATE in docker-compose.gateway-bench.yml).\n"
+    );
+    println!(
+        "| target | requests | succeeded | client_errors_4xx | server_errors_5xx | unreachable |"
+    );
     println!("|---|---|---|---|---|---|");
 
     for target in TARGETS {

@@ -19,7 +19,9 @@ use axum::{
     response::Response,
 };
 use headroom_core::ccr::InMemoryCcrStore;
-use headroom_core::transforms::{detect, CompressionContext, CompressionPipeline, ContentType, PipelineConfig};
+use headroom_core::transforms::{
+    CompressionContext, CompressionPipeline, ContentType, PipelineConfig, detect,
+};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -40,9 +42,11 @@ pub fn build_pipeline() -> CompressionPipeline {
 fn content_to_text(content: &ChatMessageContent) -> String {
     match content {
         ChatMessageContent::String(text) => text.clone(),
-        ChatMessageContent::Array(parts) => {
-            parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>().join(" ")
-        }
+        ChatMessageContent::Array(parts) => parts
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
@@ -64,8 +68,14 @@ fn compress_last_message(
 
     let content_type = detect(&text);
     let ctx = match config.token_budget {
-        Some(budget) => CompressionContext { query: String::new(), token_budget: Some(budget) },
-        None => CompressionContext { query: String::new(), token_budget: None },
+        Some(budget) => CompressionContext {
+            query: String::new(),
+            token_budget: Some(budget),
+        },
+        None => CompressionContext {
+            query: String::new(),
+            token_budget: None,
+        },
     };
     let store = InMemoryCcrStore::new();
     let result = pipeline.run(&text, content_type, &ctx, &store);
@@ -95,8 +105,14 @@ pub async fn headroom_compress_middleware(
 
     let rewritten = match serde_json::from_slice::<ChatCompletionRequest>(&bytes) {
         Ok(mut payload) => {
-            if let Some((bytes_saved, content_type)) = compress_last_message(&mut payload, &pipeline, &config) {
-                tracing::info!(bytes_saved, content_type = content_type.as_str(), "headroom compressed request");
+            if let Some((bytes_saved, content_type)) =
+                compress_last_message(&mut payload, &pipeline, &config)
+            {
+                tracing::info!(
+                    bytes_saved,
+                    content_type = content_type.as_str(),
+                    "headroom compressed request"
+                );
             }
             match serde_json::to_vec(&payload) {
                 Ok(rewritten_bytes) => Bytes::from(rewritten_bytes),

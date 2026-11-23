@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-use wirefold::codec::syntax::{render_surface, Atom, Surface, SyntaxTerm};
+use wirefold::codec::syntax::{Atom, Surface, SyntaxTerm, render_surface};
 
 const DEADLINE: Duration = Duration::from_millis(500);
 
@@ -57,7 +57,9 @@ fn read_reply<R: BufRead>(r: &mut R) -> Result<Reply, String> {
         "+" => Ok(Reply::Simple(rest.to_string())),
         "-" => Err(format!("iotaDB error: {rest}")),
         "$" => {
-            let n: i64 = rest.parse().map_err(|e: std::num::ParseIntError| e.to_string())?;
+            let n: i64 = rest
+                .parse()
+                .map_err(|e: std::num::ParseIntError| e.to_string())?;
             if n < 0 {
                 return Ok(Reply::Bulk(None));
             }
@@ -83,13 +85,22 @@ impl Conn {
             .next()
             .ok_or_else(|| format!("no address for {addr}"))?;
         let stream = TcpStream::connect_timeout(&sock, DEADLINE).map_err(|e| e.to_string())?;
-        stream.set_read_timeout(Some(DEADLINE)).map_err(|e| e.to_string())?;
-        stream.set_write_timeout(Some(DEADLINE)).map_err(|e| e.to_string())?;
-        Ok(Conn { reader: BufReader::new(stream) })
+        stream
+            .set_read_timeout(Some(DEADLINE))
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(Some(DEADLINE))
+            .map_err(|e| e.to_string())?;
+        Ok(Conn {
+            reader: BufReader::new(stream),
+        })
     }
 
     fn call(&mut self, parts: &[&[u8]]) -> Result<Reply, String> {
-        self.reader.get_mut().write_all(&encode(parts)).map_err(|e| e.to_string())?;
+        self.reader
+            .get_mut()
+            .write_all(&encode(parts))
+            .map_err(|e| e.to_string())?;
         read_reply(&mut self.reader)
     }
 }
@@ -123,7 +134,9 @@ pub fn current_seq(addr: &str) -> Result<i64, String> {
     let mut c = Conn::open(addr)?;
     match c.call(&[b"GET", b"gateway:decision:seq"])? {
         Reply::Bulk(None) => Ok(0),
-        Reply::Bulk(Some(v)) => String::from_utf8_lossy(&v).parse().map_err(|e: std::num::ParseIntError| e.to_string()),
+        Reply::Bulk(Some(v)) => String::from_utf8_lossy(&v)
+            .parse()
+            .map_err(|e: std::num::ParseIntError| e.to_string()),
         other => Err(format!("unexpected reply {other:?}")),
     }
 }
@@ -134,7 +147,10 @@ mod tests {
 
     #[test]
     fn encodes_a_resp_array_of_bulk_strings() {
-        assert_eq!(encode(&[b"INCR", b"k"]), b"*2\r\n$4\r\nINCR\r\n$1\r\nk\r\n".to_vec());
+        assert_eq!(
+            encode(&[b"INCR", b"k"]),
+            b"*2\r\n$4\r\nINCR\r\n$1\r\nk\r\n".to_vec()
+        );
     }
 
     #[test]
@@ -154,7 +170,12 @@ mod tests {
 
     #[test]
     fn the_record_is_json_with_the_text_escaped() {
-        let s = render(&Decision { model: "m", why: "w", verdict: "serve", text: "say \"hi\"\n" });
+        let s = render(&Decision {
+            model: "m",
+            why: "w",
+            verdict: "serve",
+            text: "say \"hi\"\n",
+        });
         assert!(s.contains("\"model\""), "{s}");
         assert!(s.contains("say \\\"hi\\\"\\n"), "{s}");
     }
@@ -162,7 +183,18 @@ mod tests {
     #[test]
     fn an_unreachable_iotadb_is_an_error_quickly() {
         let t = std::time::Instant::now();
-        assert!(record("127.0.0.1:1", &Decision { model: "m", why: "w", verdict: "v", text: "t" }).is_err());
+        assert!(
+            record(
+                "127.0.0.1:1",
+                &Decision {
+                    model: "m",
+                    why: "w",
+                    verdict: "v",
+                    text: "t"
+                }
+            )
+            .is_err()
+        );
         assert!(t.elapsed() < Duration::from_secs(2));
     }
 }

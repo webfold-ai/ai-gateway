@@ -10,7 +10,7 @@
 #[path = "common.rs"]
 mod common;
 
-use common::{calculate_percentiles, probe_chat_completion, ProbeResult, TARGETS};
+use common::{ProbeResult, TARGETS, calculate_percentiles, probe_chat_completion};
 use std::time::Duration;
 
 const REPEATS: usize = 30;
@@ -18,7 +18,9 @@ const PROMPT: &str = "How does the affine loop collapse fixed point work?";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn main() {
-    println!("Real cross-gateway cache-behavior probe -- {REPEATS} identical requests per target.\n");
+    println!(
+        "Real cross-gateway cache-behavior probe -- {REPEATS} identical requests per target.\n"
+    );
     println!("| target | first_call_us | repeat_p50_us | repeat_p99_us | errors | notes |");
     println!("|---|---|---|---|---|---|");
 
@@ -56,7 +58,8 @@ fn main() {
         let drop_note = if pct.p50_us < first_us.unwrap() * 0.5 {
             "repeat calls notably faster than first -- likely cache hit".to_string()
         } else {
-            "no clear latency drop on repeat -- cache may be disabled/absent for this target".to_string()
+            "no clear latency drop on repeat -- cache may be disabled/absent for this target"
+                .to_string()
         };
 
         println!(
@@ -70,7 +73,9 @@ fn main() {
         );
     }
 
-    println!("\nInterpretation is left to the note column deliberately: a real cache hit and a fast");
+    println!(
+        "\nInterpretation is left to the note column deliberately: a real cache hit and a fast"
+    );
     println!("uncached mock-upstream response can look similar in raw latency alone. Cross-check");
     println!("against each gateway's own cache-hit metrics/headers before quoting a hit rate.");
 }

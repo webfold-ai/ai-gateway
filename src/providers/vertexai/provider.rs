@@ -58,10 +58,8 @@ impl VertexAIProvider {
         url: &str,
         body: &T,
     ) -> Result<super::transport_compat::VertexAIReply, String> {
-        let http = super::transport_compat::VertexAIHttp::new_with_client(
-            self.http_client.client(),
-            auth,
-        );
+        let http =
+            super::transport_compat::VertexAIHttp::new_with_client(self.http_client.client(), auth);
         http.post(url, body).await
     }
 
@@ -228,7 +226,8 @@ impl Provider for VertexAIProvider {
             let test_endpoint = std::env::var("VERTEXAI_TEST_ENDPOINT")
                 .unwrap_or_else(|_| "http://localhost:8080".to_string());
             debug!("Using test endpoint: {}", test_endpoint);
-            self.do_post(VertexAuth::TestToken, &test_endpoint, &request_body).await
+            self.do_post(VertexAuth::TestToken, &test_endpoint, &request_body)
+                .await
         } else if self.uses_api_key() {
             // API key mode → Gemini Developer API
             let endpoint = format!(
@@ -236,7 +235,12 @@ impl Provider for VertexAIProvider {
                 payload.model, endpoint_suffix
             );
             tracing::debug!("🌐 Using Gemini Developer API: {}", endpoint);
-            self.do_post(VertexAuth::ApiKey(self.config.api_key.clone()), &endpoint, &request_body).await
+            self.do_post(
+                VertexAuth::ApiKey(self.config.api_key.clone()),
+                &endpoint,
+                &request_body,
+            )
+            .await
         } else {
             // Service account mode → Vertex AI
             let auth_token = self.get_oauth_token().await?;
@@ -252,7 +256,8 @@ impl Provider for VertexAIProvider {
                 VertexAuth::OAuth(std::sync::Arc::new(move || Ok(auth_token.clone()))),
                 &endpoint,
                 &request_body,
-            ).await
+            )
+            .await
         };
 
         let reply = match response_result {
@@ -325,8 +330,9 @@ impl Provider for VertexAIProvider {
                     let s = response.status().as_u16();
                     let body = response.text().await.unwrap_or_default();
                     error!("VertexAI stream non-success: {} body={}", s, body);
-                    return Err(StatusCode::from_u16(s)
-                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+                    return Err(
+                        StatusCode::from_u16(s).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+                    );
                 }
                 let model = payload.model.clone();
                 let stream = response

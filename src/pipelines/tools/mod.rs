@@ -7,7 +7,7 @@ pub mod routes;
 
 pub use client::{McpError, McpStdioClient, McpTool};
 pub use federation::{
-    build_catalog, call_federated, prefixed_name, CatalogEntry, McpConfig, McpLocalConfig,
-    McpRemoteConfig, Upstream,
+    CatalogEntry, McpConfig, McpLocalConfig, McpRemoteConfig, Upstream, build_catalog,
+    call_federated, prefixed_name,
 };
 pub use routes::tool_routes;

@@ -152,14 +152,11 @@ where
     ) -> Result<Self, String> {
         let mut req = client.post(url);
         for (name, value) in headers {
-            req = req.header(
-                transport::http_types::HeaderName::from_static(name),
-                value,
-            );
+            req = req.header(transport::http_types::HeaderName::from_static(name), value);
         }
         let req = req.body(body);
-        let stream = futures::executor::block_on(req.send_streaming())
-            .map_err(|e| e.to_string())?;
+        let stream =
+            futures::executor::block_on(req.send_streaming()).map_err(|e| e.to_string())?;
         Ok(Self::from_transport(stream))
     }
 }
@@ -263,8 +260,7 @@ mod tests {
 
     #[test]
     fn ignores_sse_comments_and_blank_lines() {
-        let mut spill: Vec<u8> =
-            b":this is a comment\n\n{\"n\":42}\n\n:another comment\n".to_vec();
+        let mut spill: Vec<u8> = b":this is a comment\n\n{\"n\":42}\n\n:another comment\n".to_vec();
         let r: Option<Record> = take_next_record(&mut spill).unwrap();
         assert_eq!(r, Some(Record { n: 42 }));
     }

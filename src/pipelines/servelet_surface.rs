@@ -84,7 +84,10 @@ fn status_code(status: u16) -> servelet_core::StatusCode {
 }
 
 /// The pipeline's `GET /models` route, served by servelet.
-async fn models(req: servelet_core::Request, available: Arc<Vec<String>>) -> servelet_core::Response {
+async fn models(
+    req: servelet_core::Request,
+    available: Arc<Vec<String>>,
+) -> servelet_core::Response {
     let Some(state) = state_of::<Arc<AppState>>(&req) else {
         return text_response(500, "model registry missing from the request state");
     };
@@ -110,16 +113,13 @@ pub fn create_servelet_pipeline(
         .unwrap_or_default();
     let available = Arc::new(available_models);
 
-    let mut router = servelet_router::Router::new().get(
-        "/models",
-        {
+    let mut router = servelet_router::Router::new().get("/models", {
+        let available = Arc::clone(&available);
+        move |req: servelet_core::Request| {
             let available = Arc::clone(&available);
-            move |req: servelet_core::Request| {
-                let available = Arc::clone(&available);
-                async move { models(req, available).await }
-            }
-        },
-    );
+            async move { models(req, available).await }
+        }
+    });
 
     // The POST routes are registered by the SAME pipeline plugins, so the two routers cannot
     // drift apart on which routes exist. The handlers themselves move route by route, and each
