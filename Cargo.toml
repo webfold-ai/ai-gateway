@@ -13,6 +13,12 @@ serde = { version = "1.0", features = ["derive"] }
 # synchronously (no .await) from switchyard_chat_completions, a deliberately
 # fail-open, 300ms-timeout-capped call, not a general-purpose sync client.
 reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
+
+# The house HTTP stack, for the migration off axum. OFF by default until the surface is
+# complete; the axum stack stays the served one until then, and the port lands route by route
+# with a byte-identical comparison per route (tests/servelet_surface_test.rs).
+servelet-core = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
+servelet-router = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
 serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
@@ -73,7 +79,7 @@ telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913
 # (`sha256`, `hmac_sha256`, `rand_bytes`). wirefold: the `Error` type and the `codec` (`compress`/`decompress`).
 # Both at the pins wirefold itself uses, so the graph carries one apeiron.
 apeiron = { git = "https://github.com/webfold-ai/apeiron", rev = "d0eda3226193542949306f767d7280404921546f" }
-wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "c03062ef886f16948a2b0ba1c7086c1c0b3da272", features = ["error", "codec", "syntax"] }
+wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "28d875794d4541eb952d23984be411348dc3f1c0", features = ["error", "codec", "syntax", "serde"] }
 
 # pipelines::switchyard -- Switchyard/Endpoint/Tier/Role/Strategy/Need/Destination, PLUS
 # TimGate/TimVerdict/tim_consult/tim_gate_of, come from here now (2026-09-21), not
@@ -128,6 +134,7 @@ name = "hub_lib"
 path = "src/lib.rs"
 
 [features]
+servelet-surface = ["dep:servelet-core", "dep:servelet-router"]
 # Opt-in backend swap: when enabled, the Anthropic and Azure providers' HTTP client uses Ptyktos/transport's
 # rustls + pkarr-aware client instead of reqwest (Phase 4.2 of RFC 0023). The `transport` crate itself is always
 # built, because the dialkey publisher uses it; this flag only selects the client.

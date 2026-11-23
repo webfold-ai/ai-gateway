@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use apeiron::map::apeiron::crypto::{hmac_sha256, sha256};
+use apeiron::map::hashtrinity::crypto::{hmac_sha256, sha256};
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
@@ -93,7 +93,7 @@ fn bearer_from_headers(headers: &HeaderMap) -> Option<&str> {
 
 /// Tenant values accepted from the trusted platform proxy. This is deliberately narrower than
 /// an arbitrary header: no whitespace, controls, slashes, or URL syntax.
-fn valid_platform_tenant(tenant: &str) -> bool {
+pub fn valid_platform_tenant(tenant: &str) -> bool {
     !tenant.is_empty()
         && tenant.len() <= 128
         && tenant
@@ -272,7 +272,7 @@ mod tests {
     }
 
     use super::*;
-    use apeiron::map::apeiron::crypto::rand_bytes;
+    use apeiron::map::hashtrinity::crypto::rand_bytes;
 
     /// Operator flow: pick a 32-byte raw key, compute the digest under the
     /// `kleis::Seal` master (path `"auth/api-key"`), paste the hex into the YAML.

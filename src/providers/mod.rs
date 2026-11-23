@@ -1,6 +1,6 @@
 pub mod anthropic;
 pub mod azure;
-pub mod the ops stack;
+pub mod bedrock;
 pub mod openai;
 pub mod pool;
 pub mod provider;

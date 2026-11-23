@@ -12,11 +12,15 @@ mod otel;
 pub mod app_metrics;
 pub mod decision_log;
 pub mod headroom_compress;
+pub mod per_tenant_quota;
 pub mod pipeline;
 pub mod quota;
 pub mod rtk_filter;
-pub mod per_tenant_quota;
 pub mod spend_ledger;
 pub mod switchyard;
 pub mod telos_gate;
 pub mod tools;
+
+/// The servelet surface: the same pipeline, served by the house HTTP stack.
+#[cfg(feature = "servelet-surface")]
+pub mod servelet_surface;

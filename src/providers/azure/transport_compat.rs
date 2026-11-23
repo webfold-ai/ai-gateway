@@ -118,11 +118,13 @@ mod tests {
 
     #[test]
     fn http_client_carries_api_key() {
-        let http = AzureHttp::new(
-            "test-key".into(),
-            |path| format!("https://example.com/{}", path),
-        );
+        let http = AzureHttp::new("test-key".into(), |path| {
+            format!("https://example.com/{}", path)
+        });
         assert_eq!(http.api_key, "test-key");
-        assert_eq!((http.url_for)("/chat/completions"), "https://example.com//chat/completions");
+        assert_eq!(
+            (http.url_for)("/chat/completions"),
+            "https://example.com//chat/completions"
+        );
     }
 }

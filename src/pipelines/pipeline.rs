@@ -126,8 +126,12 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                     // Durable decision log (iotaDB RESP face); unset = off.
                     if let Ok(addr) = std::env::var("IOTADB_RESP_ADDR") {
                         match crate::pipelines::decision_log::current_seq(&addr) {
-                            Ok(seq) => tracing::info!(addr = %addr, prior_decisions = seq, "decision log resumed from iotaDB"),
-                            Err(e) => tracing::warn!(addr = %addr, error = %e, "decision log: iotaDB unreachable at startup (fail-open)"),
+                            Ok(seq) => {
+                                tracing::info!(addr = %addr, prior_decisions = seq, "decision log resumed from iotaDB")
+                            }
+                            Err(e) => {
+                                tracing::warn!(addr = %addr, error = %e, "decision log: iotaDB unreachable at startup (fail-open)")
+                            }
                         }
                     }
                     router.route(
@@ -637,7 +641,13 @@ async fn switchyard_chat_completions(
         tracer.log_success(&completion);
         let mut resp = Json(completion).into_response();
         inject_provider_header(&mut resp, &provider_type);
-        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why, decision_seq);
+        inject_route_headers(
+            &mut resp,
+            &picked_model_key,
+            verdict_label,
+            route_why,
+            decision_seq,
+        );
         return Ok(resp);
     }
 
@@ -646,7 +656,13 @@ async fn switchyard_chat_completions(
             .keep_alive(KeepAlive::default())
             .into_response();
         inject_provider_header(&mut resp, &provider_type);
-        inject_route_headers(&mut resp, &picked_model_key, verdict_label, route_why, decision_seq);
+        inject_route_headers(
+            &mut resp,
+            &picked_model_key,
+            verdict_label,
+            route_why,
+            decision_seq,
+        );
         return Ok(resp);
     }
 

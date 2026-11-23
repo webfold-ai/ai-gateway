@@ -22,10 +22,10 @@
 //! `BIND` (or `AI_GATEWAY_BIND`) is the bind string; the port is parsed off
 //! the suffix. If `AI_GATEWAY_BIND` is absent the publish is skipped.
 
-use transport::dialkey::{self, opsfold_service_with_path};
-use transport::pkarr::RelayClient;
 use std::env;
 use tracing::{info, warn};
+use transport::dialkey::{self, opsfold_service_with_path};
+use transport::pkarr::RelayClient;
 
 pub const DEFAULT_DIALKEY: &str = "ai-gateway";
 
@@ -33,7 +33,8 @@ pub const DEFAULT_DIALKEY: &str = "ai-gateway";
 pub fn spawn(bind: &str) {
     // A loopback gateway has nothing to announce, and publishing would put this host's LAN IP in a
     // public relay. AI_GATEWAY_DIALKEY_PUBLISH=0 also turns it off explicitly.
-    if bind.starts_with("127.") || bind.starts_with("[::1]")
+    if bind.starts_with("127.")
+        || bind.starts_with("[::1]")
         || env::var("AI_GATEWAY_DIALKEY_PUBLISH").is_ok_and(|v| v == "0")
     {
         info!("dialkey publish skipped (loopback bind or AI_GATEWAY_DIALKEY_PUBLISH=0)");

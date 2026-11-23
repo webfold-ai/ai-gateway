@@ -10,7 +10,7 @@
 #[path = "common.rs"]
 mod common;
 
-use common::{find_numeric_field, read_json_file, run_external_tool, Target, TARGETS};
+use common::{TARGETS, Target, find_numeric_field, read_json_file, run_external_tool};
 
 const REQUEST_COUNT: usize = 50;
 
@@ -24,7 +24,10 @@ struct ToolResult {
 
 fn run_guidellm(target: &Target) -> ToolResult {
     let out_path = format!("benches/results/guidellm_{}.json", target.name);
-    let backend = format!("kind=openai_http,target={},model={}", target.base_url, target.model);
+    let backend = format!(
+        "kind=openai_http,target={},model={}",
+        target.base_url, target.model
+    );
     let output_arg = format!("kind=json,path={out_path}");
     let count_arg = format!("kind=max_requests,count={REQUEST_COUNT}");
     let args = [
@@ -42,7 +45,13 @@ fn run_guidellm(target: &Target) -> ToolResult {
     ];
 
     if let Err(e) = run_external_tool("guidellm", &args) {
-        return ToolResult { tool: "guidellm", ttft_ms: None, itl_ms: None, raw_path: out_path, error: Some(e) };
+        return ToolResult {
+            tool: "guidellm",
+            ttft_ms: None,
+            itl_ms: None,
+            raw_path: out_path,
+            error: Some(e),
+        };
     }
 
     match read_json_file(&out_path) {
@@ -53,7 +62,13 @@ fn run_guidellm(target: &Target) -> ToolResult {
             raw_path: out_path,
             error: None,
         },
-        Err(e) => ToolResult { tool: "guidellm", ttft_ms: None, itl_ms: None, raw_path: out_path, error: Some(e) },
+        Err(e) => ToolResult {
+            tool: "guidellm",
+            ttft_ms: None,
+            itl_ms: None,
+            raw_path: out_path,
+            error: Some(e),
+        },
     }
 }
 
@@ -76,7 +91,13 @@ fn run_aiperf(target: &Target) -> ToolResult {
     ];
 
     if let Err(e) = run_external_tool("aiperf", &args) {
-        return ToolResult { tool: "aiperf", ttft_ms: None, itl_ms: None, raw_path: artifact_dir, error: Some(e) };
+        return ToolResult {
+            tool: "aiperf",
+            ttft_ms: None,
+            itl_ms: None,
+            raw_path: artifact_dir,
+            error: Some(e),
+        };
     }
 
     // aiperf's artifact naming includes model/concurrency in the path; find
@@ -106,7 +127,13 @@ fn run_aiperf(target: &Target) -> ToolResult {
                 raw_path: path.to_string_lossy().into_owned(),
                 error: None,
             },
-            Err(e) => ToolResult { tool: "aiperf", ttft_ms: None, itl_ms: None, raw_path: artifact_dir, error: Some(e) },
+            Err(e) => ToolResult {
+                tool: "aiperf",
+                ttft_ms: None,
+                itl_ms: None,
+                raw_path: artifact_dir,
+                error: Some(e),
+            },
         },
         None => ToolResult {
             tool: "aiperf",
@@ -121,22 +148,39 @@ fn run_aiperf(target: &Target) -> ToolResult {
 fn main() {
     std::fs::create_dir_all("benches/results").ok();
     println!("Real cross-gateway TTFT/ITL benchmark -- guidellm (primary) + aiperf (cross-check)");
-    println!("{REQUEST_COUNT} requests per tool per target, synthetic 32-token prompts against the shared mock upstream.\n");
+    println!(
+        "{REQUEST_COUNT} requests per tool per target, synthetic 32-token prompts against the shared mock upstream.\n"
+    );
 
     println!("| target | tool | TTFT | ITL | notes |");
     println!("|---|---|---|---|---|");
     for target in TARGETS {
         for result in [run_guidellm(target), run_aiperf(target)] {
-            let ttft = result.ttft_ms.map(|v| format!("{v:.3}")).unwrap_or_else(|| "n/a".into());
-            let itl = result.itl_ms.map(|v| format!("{v:.3}")).unwrap_or_else(|| "n/a".into());
+            let ttft = result
+                .ttft_ms
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_else(|| "n/a".into());
+            let itl = result
+                .itl_ms
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_else(|| "n/a".into());
             let note = result
                 .error
                 .unwrap_or_else(|| format!("raw output: {}", result.raw_path));
-            println!("| {} | {} | {} | {} | {} |", target.name, result.tool, ttft, itl, note);
+            println!(
+                "| {} | {} | {} | {} | {} |",
+                target.name, result.tool, ttft, itl, note
+            );
         }
     }
 
-    println!("\nNo number above is fabricated: `n/a` with a note means the tool ran but the expected");
-    println!("field wasn't found at the guessed key name (schema unconfirmed) -- inspect the raw JSON");
-    println!("path in that row's note rather than trusting a filled-in value that was never there.");
+    println!(
+        "\nNo number above is fabricated: `n/a` with a note means the tool ran but the expected"
+    );
+    println!(
+        "field wasn't found at the guessed key name (schema unconfirmed) -- inspect the raw JSON"
+    );
+    println!(
+        "path in that row's note rather than trusting a filled-in value that was never there."
+    );
 }

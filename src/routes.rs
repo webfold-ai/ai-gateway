@@ -2,8 +2,7 @@ use crate::auth::auth_middleware;
 use crate::state::AppState;
 use axum::{
     Json, Router, body::Body, extract::Request, http::StatusCode, middleware::from_fn_with_state,
-    response::Response, routing::get,
-    routing::post,
+    response::Response, routing::get, routing::post,
 };
 use axum_prometheus::PrometheusMetricLayerBuilder;
 use biota_metrics::Registry;
@@ -65,12 +64,12 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route_layer(from_fn_with_state(state.clone(), auth_middleware))
         .layer(prometheus_layer)
         .with_state(state)
-        // artifact_routes merge TEMPORARILY disabled: it depends on
-        // conduit::artifact, which conduit itself has disabled upstream
-        // (conduit/src/lib.rs) because it pulls in `bedrock`, currently
-        // broken by unrelated iotadb API drift. Restore both together once
-        // that's fixed -- see conduit/src/lib.rs for the tracking comment.
-        // .merge(crate::artifact_routes::router())
+    // artifact_routes merge TEMPORARILY disabled: it depends on
+    // conduit::artifact, which conduit itself has disabled upstream
+    // (conduit/src/lib.rs) because it pulls in `bedrock`, currently
+    // broken by unrelated iotadb API drift. Restore both together once
+    // that's fixed -- see conduit/src/lib.rs for the tracking comment.
+    // .merge(crate::artifact_routes::router())
 }
 
 /// A service that dynamically forwards requests to the current pipeline router

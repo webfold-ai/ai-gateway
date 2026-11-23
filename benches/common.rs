@@ -17,10 +17,26 @@ pub struct Target {
 /// via docker-compose.gateway-bench.yml -- gateway overhead is what's being
 /// measured, not real-provider network variance.
 pub const TARGETS: &[Target] = &[
-    Target { name: "ai-gateway", base_url: "http://localhost:3100/v1", model: "mock-model" },
-    Target { name: "litellm", base_url: "http://localhost:4000/v1", model: "mock-model" },
-    Target { name: "bifrost", base_url: "http://localhost:8080/v1", model: "mock-model" },
-    Target { name: "portkey", base_url: "http://localhost:8787/v1", model: "mock-model" },
+    Target {
+        name: "ai-gateway",
+        base_url: "http://localhost:3100/v1",
+        model: "mock-model",
+    },
+    Target {
+        name: "litellm",
+        base_url: "http://localhost:4000/v1",
+        model: "mock-model",
+    },
+    Target {
+        name: "bifrost",
+        base_url: "http://localhost:8080/v1",
+        model: "mock-model",
+    },
+    Target {
+        name: "portkey",
+        base_url: "http://localhost:8787/v1",
+        model: "mock-model",
+    },
 ];
 
 pub struct Percentiles {
@@ -35,14 +51,26 @@ pub fn calculate_percentiles(mut samples_us: Vec<f64>) -> Percentiles {
     samples_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let n = samples_us.len();
     if n == 0 {
-        return Percentiles { mean_us: 0.0, p50_us: 0.0, p90_us: 0.0, p99_us: 0.0, p99_9_us: 0.0 };
+        return Percentiles {
+            mean_us: 0.0,
+            p50_us: 0.0,
+            p90_us: 0.0,
+            p99_us: 0.0,
+            p99_9_us: 0.0,
+        };
     }
     let pct = |p: f64| -> f64 {
         let idx = ((p / 100.0) * (n as f64 - 1.0)).round() as usize;
         samples_us[idx.min(n - 1)]
     };
     let mean = samples_us.iter().sum::<f64>() / n as f64;
-    Percentiles { mean_us: mean, p50_us: pct(50.0), p90_us: pct(90.0), p99_us: pct(99.0), p99_9_us: pct(99.9) }
+    Percentiles {
+        mean_us: mean,
+        p50_us: pct(50.0),
+        p90_us: pct(90.0),
+        p99_us: pct(99.0),
+        p99_9_us: pct(99.9),
+    }
 }
 
 pub enum ProbeResult {
@@ -54,7 +82,10 @@ pub enum ProbeResult {
 /// fault_injection.rs, which only need wall-clock latency + status code, not
 /// SSE chunk parsing (that's what ttft.rs delegates to guidellm/aiperf for).
 pub fn probe_chat_completion(target: &Target, prompt: &str, timeout: Duration) -> ProbeResult {
-    let client = match reqwest::blocking::Client::builder().timeout(timeout).build() {
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .build()
+    {
         Ok(c) => c,
         Err(e) => return ProbeResult::Unreachable(format!("client build failed: {e}")),
     };
@@ -72,7 +103,10 @@ pub fn probe_chat_completion(target: &Target, prompt: &str, timeout: Duration) -
         Ok(resp) => {
             let status = resp.status().as_u16();
             let _ = resp.bytes(); // drain so the connection can be reused/measured fairly
-            ProbeResult::Ok { elapsed_us: start.elapsed().as_nanos() as f64 / 1000.0, status }
+            ProbeResult::Ok {
+                elapsed_us: start.elapsed().as_nanos() as f64 / 1000.0,
+                status,
+            }
         }
         Err(e) => ProbeResult::Unreachable(e.to_string()),
     }
@@ -81,10 +115,9 @@ pub fn probe_chat_completion(target: &Target, prompt: &str, timeout: Duration) -
 /// Runs an external CLI tool (guidellm / aiperf) and returns its stdout, or
 /// an explicit reason it didn't run -- never fabricates output on failure.
 pub fn run_external_tool(program: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|e| format!("{program} not runnable: {e} (is it installed? `pip install {program}`)"))?;
+    let output = Command::new(program).args(args).output().map_err(|e| {
+        format!("{program} not runnable: {e} (is it installed? `pip install {program}`)")
+    })?;
     if !output.status.success() {
         return Err(format!(
             "{program} exited {}: {}",
@@ -132,6 +165,7 @@ pub fn find_numeric_field(value: &serde_json::Value, needle: &str) -> Option<f64
 pub fn read_json_file(path: &str) -> Result<serde_json::Value, String> {
     let mut f = std::fs::File::open(path).map_err(|e| format!("open {path}: {e}"))?;
     let mut s = String::new();
-    f.read_to_string(&mut s).map_err(|e| format!("read {path}: {e}"))?;
+    f.read_to_string(&mut s)
+        .map_err(|e| format!("read {path}: {e}"))?;
     serde_json::from_str(&s).map_err(|e| format!("parse {path}: {e}"))
 }

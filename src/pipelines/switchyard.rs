@@ -14,5 +14,5 @@
 
 pub use guardfold::switchyard::{Destination, Endpoint, Need, Role, Strategy, Switchyard, Tier};
 pub use guardfold::verdict_consult::{
-    verdict_consult, verdict_consult_with_timeout, verdict_gate_of, VerdictGate, VerdictResponse,
+    VerdictGate, VerdictResponse, verdict_consult, verdict_consult_with_timeout, verdict_gate_of,
 };

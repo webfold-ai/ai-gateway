@@ -53,7 +53,7 @@ pub enum VertexAuth {
 
 #[cfg(not(feature = "transport"))]
 mod reqwest_impl {
-    use super::{VertexAuth, VertexAIReply};
+    use super::{VertexAIReply, VertexAuth};
     use reqwest::Client;
 
     #[derive(Clone)]
@@ -105,7 +105,7 @@ mod reqwest_impl {
 
 #[cfg(feature = "transport")]
 mod transport_impl {
-    use super::{VertexAuth, VertexAIReply};
+    use super::{VertexAIReply, VertexAuth};
     use std::str::FromStr;
     use transport::http_types::{HeaderName, HeaderValue};
 
@@ -124,10 +124,7 @@ mod transport_impl {
             Self::new_with_client(transport::http_client::Client::new(), auth)
         }
 
-        pub fn new_with_client(
-            client: transport::http_client::Client,
-            auth: VertexAuth,
-        ) -> Self {
+        pub fn new_with_client(client: transport::http_client::Client, auth: VertexAuth) -> Self {
             Self {
                 client,
                 auth,
@@ -142,7 +139,9 @@ mod transport_impl {
         ) -> Result<VertexAIReply, String> {
             // Resolve the bearer/header per request — same `match` shape as reqwest path.
             let bearer = match &self.auth {
-                VertexAuth::TestToken => Some(("authorization", "test-token-for-vertex-ai".to_string())),
+                VertexAuth::TestToken => {
+                    Some(("authorization", "test-token-for-vertex-ai".to_string()))
+                }
                 VertexAuth::ApiKey(_) => None, // header attached below
                 VertexAuth::OAuth(mint) => {
                     let token = mint().map_err(|e| e)?;

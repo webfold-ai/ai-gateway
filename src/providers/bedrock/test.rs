@@ -1,6 +1,6 @@
 #[cfg(test)]
-impl crate::providers::the ops stack::provider::ClientProvider
-    for crate::providers::the ops stack::BedrockProvider
+impl crate::providers::bedrock::provider::ClientProvider
+    for crate::providers::bedrock::BedrockProvider
 {
     // COMMENT OUT THIS BLOCK TO RUN AGAINST ACTUAL AWS SERVICES
     // OR CHANGE YOUR ENVIRONMENT FROM TEST TO PROD
@@ -74,8 +74,8 @@ fn get_test_model_config(
 mod antropic_tests {
     use crate::models::chat::{ChatCompletionRequest, ChatCompletionResponse};
     use crate::models::content::{ChatCompletionMessage, ChatMessageContent};
-    use crate::providers::the ops stack::BedrockProvider;
-    use crate::providers::the ops stack::test::{get_test_model_config, get_test_provider_config};
+    use crate::providers::bedrock::BedrockProvider;
+    use crate::providers::bedrock::test::{get_test_model_config, get_test_provider_config};
     use crate::providers::provider::Provider;
 
     #[test]
@@ -158,8 +158,8 @@ mod titan_tests {
     use crate::models::content::{ChatCompletionMessage, ChatMessageContent};
     use crate::models::embeddings::EmbeddingsInput::Single;
     use crate::models::embeddings::{Embedding, EmbeddingsRequest};
-    use crate::providers::the ops stack::BedrockProvider;
-    use crate::providers::the ops stack::test::{get_test_model_config, get_test_provider_config};
+    use crate::providers::bedrock::BedrockProvider;
+    use crate::providers::bedrock::test::{get_test_model_config, get_test_provider_config};
     use crate::providers::provider::Provider;
 
     #[test]
@@ -273,8 +273,8 @@ mod ai21_tests {
     use crate::models::chat::{ChatCompletionRequest, ChatCompletionResponse};
     use crate::models::completion::CompletionRequest;
     use crate::models::content::{ChatCompletionMessage, ChatMessageContent};
-    use crate::providers::the ops stack::BedrockProvider;
-    use crate::providers::the ops stack::test::{get_test_model_config, get_test_provider_config};
+    use crate::providers::bedrock::BedrockProvider;
+    use crate::providers::bedrock::test::{get_test_model_config, get_test_provider_config};
     use crate::providers::provider::Provider;
 
     #[test]
@@ -400,8 +400,8 @@ mod ai21_tests {
 mod arn_tests {
     use crate::models::chat::ChatCompletionRequest;
     use crate::models::content::{ChatCompletionMessage, ChatMessageContent};
-    use crate::providers::the ops stack::BedrockProvider;
-    use crate::providers::the ops stack::test::{get_test_model_config, get_test_provider_config};
+    use crate::providers::bedrock::BedrockProvider;
+    use crate::providers::bedrock::test::{get_test_model_config, get_test_provider_config};
     use crate::providers::provider::Provider;
 
     #[tokio::test]
@@ -411,12 +411,12 @@ mod arn_tests {
 
         // Test with full ARN - should not be transformed
         let model_config = get_test_model_config(
-            "arn:aws:the ops stack:us-east-1:123456789012:inference-profile/us.example.test-model-v1:0",
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.example.test-model-v1:0",
             "anthropic",
         );
 
         let arn_model =
-            "arn:aws:the ops stack:us-east-1:123456789012:inference-profile/us.example.test-model-v1:0";
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.example.test-model-v1:0";
         let payload = ChatCompletionRequest {
             model: arn_model.to_string(),
             messages: vec![ChatCompletionMessage {
@@ -919,7 +919,7 @@ fn read_response_file(filename: &str) -> Result<String, std::io::Error> {
     use std::io::Read;
     use std::path::Path;
 
-    let log_dir = Path::new("src/providers/the ops stack/logs");
+    let log_dir = Path::new("src/providers/bedrock/logs");
     let file_path = log_dir.join(filename);
 
     let mut file = fs::File::open(file_path)?;
@@ -942,7 +942,7 @@ fn dummy_anthropic_chat_completion_response()
     aws_smithy_runtime::client::http::test_util::ReplayEvent::new(
         http::Request::builder()
             .method("POST")
-            .uri("https://the ops stack-runtime.us-east-2.amazonaws.com/model/us.anthropic.claude-3-haiku-20240307-v1:0/invoke")
+            .uri("https://bedrock-runtime.us-east-2.amazonaws.com/model/us.anthropic.claude-3-haiku-20240307-v1:0/invoke")
             .body(SdkBody::empty())
             .unwrap(),
         http::Response::builder()
@@ -959,7 +959,7 @@ fn dummy_ai21_chat_completion_response() -> aws_smithy_runtime::client::http::te
     aws_smithy_runtime::client::http::test_util::ReplayEvent::new(
         http::Request::builder()
             .method("POST")
-            .uri("https://the ops stack-runtime.us-east-1.amazonaws.com/model/ai21.jamba-1-5-mini-v1:0/invoke")
+            .uri("https://bedrock-runtime.us-east-1.amazonaws.com/model/ai21.jamba-1-5-mini-v1:0/invoke")
             .body(SdkBody::empty())
             .unwrap(),
         http::Response::builder()
@@ -975,7 +975,7 @@ fn dummy_ai21_completion_response() -> aws_smithy_runtime::client::http::test_ut
     aws_smithy_runtime::client::http::test_util::ReplayEvent::new(
         http::Request::builder()
             .method("POST")
-            .uri("https://the ops stack-runtime.us-east-1.amazonaws.com/model/ai21.j2-mid-v1/invoke")
+            .uri("https://bedrock-runtime.us-east-1.amazonaws.com/model/ai21.j2-mid-v1/invoke")
             .body(SdkBody::empty())
             .unwrap(),
         http::Response::builder()
@@ -993,7 +993,7 @@ fn dummy_titan_embedding_response() -> aws_smithy_runtime::client::http::test_ut
     aws_smithy_runtime::client::http::test_util::ReplayEvent::new(
         http::Request::builder()
             .method("POST")
-            .uri("https://the ops stack-runtime.us-east-2.amazonaws.com/model/amazon.titan-embed-text-v2:0/invoke")
+            .uri("https://bedrock-runtime.us-east-2.amazonaws.com/model/amazon.titan-embed-text-v2:0/invoke")
             .body(SdkBody::empty())
             .unwrap(),
         http::Response::builder()
@@ -1010,7 +1010,7 @@ fn dummy_titan_chat_completion_response() -> aws_smithy_runtime::client::http::t
     aws_smithy_runtime::client::http::test_util::ReplayEvent::new(
         http::Request::builder()
             .method("POST")
-            .uri("https://the ops stack-runtime.us-east-2.amazonaws.com/model/us.amazon.nova-lite-v1:0/invoke")
+            .uri("https://bedrock-runtime.us-east-2.amazonaws.com/model/us.amazon.nova-lite-v1:0/invoke")
             .body(SdkBody::empty())
             .unwrap(),
         http::Response::builder()

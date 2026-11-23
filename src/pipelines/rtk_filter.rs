@@ -580,15 +580,21 @@ pub struct RtkFilterConfig {
 fn content_to_text(content: &ChatMessageContent) -> String {
     match content {
         ChatMessageContent::String(text) => text.clone(),
-        ChatMessageContent::Array(parts) => {
-            parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>().join(" ")
-        }
+        ChatMessageContent::Array(parts) => parts
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
 fn filter_last_message(payload: &mut ChatCompletionRequest, config: &RtkFilterConfig) {
-    let Some(message) = payload.messages.last_mut() else { return };
-    let Some(content) = message.content.as_ref() else { return };
+    let Some(message) = payload.messages.last_mut() else {
+        return;
+    };
+    let Some(content) = message.content.as_ref() else {
+        return;
+    };
     let text = content_to_text(content);
     if text.is_empty() {
         return;
@@ -602,7 +608,11 @@ fn filter_last_message(payload: &mut ChatCompletionRequest, config: &RtkFilterCo
 /// Axum middleware: same body-rewrite shape as `headroom_compress`'s middleware — parses the
 /// body as a chat completion request, filters the last message's text in place, re-serializes.
 /// A body that doesn't parse as a chat request passes through with its original bytes.
-pub async fn rtk_filter_middleware(config: std::sync::Arc<RtkFilterConfig>, request: Request<Body>, next: Next) -> Response {
+pub async fn rtk_filter_middleware(
+    config: std::sync::Arc<RtkFilterConfig>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,

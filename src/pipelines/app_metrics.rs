@@ -37,23 +37,23 @@ const PROVIDER_ERRORS_METRIC: &str = "ptyktos_provider_errors_total";
 /// Record one successful upstream call's latency. The histogram is registered
 /// lazily on first call per provider_key so the metric shows up in `/metrics` the moment
 /// the first request lands.
-pub fn record_provider_latency(
-    registry: &Arc<Registry>,
-    provider_key: &str,
-    elapsed: Duration,
-) {
+pub fn record_provider_latency(registry: &Arc<Registry>, provider_key: &str, elapsed: Duration) {
     let seconds = elapsed.as_secs_f64();
     let provider = [("provider", provider_key)];
     registry
         .histogram_with(PROVIDER_LATENCY_METRIC, LATENCY_BUCKETS_SECONDS, &provider)
         .observe(seconds);
-    registry.counter_with(PROVIDER_REQUESTS_METRIC, &provider).inc();
+    registry
+        .counter_with(PROVIDER_REQUESTS_METRIC, &provider)
+        .inc();
 }
 
 /// Record one failed upstream call. Same name layout as `record_provider_latency`
 /// but increments the error counter instead.
 pub fn record_provider_error(registry: &Arc<Registry>, provider_key: &str) {
-    registry.counter_with(PROVIDER_ERRORS_METRIC, &[("provider", provider_key)]).inc();
+    registry
+        .counter_with(PROVIDER_ERRORS_METRIC, &[("provider", provider_key)])
+        .inc();
 }
 
 /// Convenience: one-shot wrapper that observes success or error based on `Result`.
@@ -79,7 +79,9 @@ mod tests {
         record_provider_latency(&registry, "openai-east", Duration::from_millis(120));
         let rendered = registry.render();
         assert!(
-            rendered.contains("ptyktos_provider_request_duration_seconds_count{provider=\"openai-east\"} 1"),
+            rendered.contains(
+                "ptyktos_provider_request_duration_seconds_count{provider=\"openai-east\"} 1"
+            ),
             "registry output must contain the per-provider latency histogram; got:\n{rendered}"
         );
         assert!(
@@ -87,7 +89,12 @@ mod tests {
             "registry output must contain the per-provider request counter; got:\n{rendered}"
         );
         assert!(
-            rendered.lines().filter(|l| !l.starts_with('#')).all(|l| l.split(['{', ' ']).next().is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'))),
+            rendered.lines().filter(|l| !l.starts_with('#')).all(|l| l
+                .split(['{', ' '])
+                .next()
+                .is_some_and(|n| n
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'))),
             "every metric name must be legal Prometheus; got:\n{rendered}"
         );
     }

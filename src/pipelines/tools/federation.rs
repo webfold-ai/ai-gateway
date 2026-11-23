@@ -31,8 +31,8 @@
 //! conduit propagate here without a hand-port.
 
 use super::client::{McpError, McpStdioClient, McpTool};
-use conduit::hooks::{dispatch_federated_with_hooks, HookBus};
-use apeiron::map::apeiron::Table;
+use apeiron::map::hashtrinity::Table;
+use conduit::hooks::{HookBus, dispatch_federated_with_hooks};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -167,14 +167,13 @@ pub async fn call_federated_with_hooks(
     let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
     let upstream = &mut upstreams[entry.upstream_idx];
     let tool_name = entry.tool.name.clone();
-    let result = dispatch_federated_with_hooks(
-        bus,
-        prefixed,
-        arguments,
-        move |args| async move {
-            upstream.client.call_tool(&tool_name, args).await.map_err(|e| e.to_string())
-        },
-    )
+    let result = dispatch_federated_with_hooks(bus, prefixed, arguments, move |args| async move {
+        upstream
+            .client
+            .call_tool(&tool_name, args)
+            .await
+            .map_err(|e| e.to_string())
+    })
     .await?;
     Some(result.map_err(McpError::Rpc))
 }

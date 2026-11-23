@@ -83,7 +83,8 @@ impl Provider for AnthropicProvider {
                 unimplemented!()
             } else {
                 let anthropic_response: AnthropicChatCompletionResponse =
-                    serde_json::from_slice(&reply.body).expect("Failed to parse Anthropic response");
+                    serde_json::from_slice(&reply.body)
+                        .expect("Failed to parse Anthropic response");
                 Ok(ChatCompletionResponse::NonStream(anthropic_response.into()))
             }
         } else {

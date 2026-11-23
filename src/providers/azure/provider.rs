@@ -207,8 +207,8 @@ impl Provider for AzureProvider {
                 })?;
             let status = reply.status;
             if (200..300).contains(&status) {
-                let chat: crate::models::chat::ChatCompletion =
-                    serde_json::from_slice(&reply.body).map_err(|e| {
+                let chat: crate::models::chat::ChatCompletion = serde_json::from_slice(&reply.body)
+                    .map_err(|e| {
                         eprintln!("Azure OpenAI API response error: {e}");
                         StatusCode::INTERNAL_SERVER_ERROR
                     })?;
@@ -230,14 +230,10 @@ impl Provider for AzureProvider {
     ) -> Result<CompletionResponse, StatusCode> {
         let deployment = model_config.params.get("deployment").unwrap();
         let path = format!("/{}/completions", deployment);
-        let reply = self
-            .http_client
-            .post(&path, &payload)
-            .await
-            .map_err(|e| {
-                eprintln!("Azure OpenAI API request error: {e}");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
+        let reply = self.http_client.post(&path, &payload).await.map_err(|e| {
+            eprintln!("Azure OpenAI API request error: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
         let status = reply.status;
         if (200..300).contains(&status) {
             serde_json::from_slice(&reply.body).map_err(|e| {
@@ -260,14 +256,10 @@ impl Provider for AzureProvider {
     ) -> Result<EmbeddingsResponse, StatusCode> {
         let deployment = model_config.params.get("deployment").unwrap();
         let path = format!("/{}/embeddings", deployment);
-        let reply = self
-            .http_client
-            .post(&path, &payload)
-            .await
-            .map_err(|e| {
-                eprintln!("Azure OpenAI API request error: {e}");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
+        let reply = self.http_client.post(&path, &payload).await.map_err(|e| {
+            eprintln!("Azure OpenAI API request error: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
         let status = reply.status;
         if (200..300).contains(&status) {
             serde_json::from_slice(&reply.body).map_err(|e| {

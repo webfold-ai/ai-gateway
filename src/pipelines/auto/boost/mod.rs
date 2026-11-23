@@ -87,7 +87,7 @@
 //! now proved and reused, four of them the tree-grower's actual default path, not hand-rolled per
 //! engine.
 
-use apeiron::map::apeiron::{Monoid, Regen, Table};
+use apeiron::map::hashtrinity::{Monoid, Regen, Table};
 
 pub mod quant;
 

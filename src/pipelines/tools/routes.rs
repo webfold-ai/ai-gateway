@@ -11,18 +11,18 @@
 //! everything else falls through to `HookPoint::Custom("<name>")`.
 
 use super::federation::{
-    build_catalog, call_federated_with_hooks, CatalogEntry, McpConfig, McpLocalConfig, Upstream,
+    CatalogEntry, McpConfig, McpLocalConfig, Upstream, build_catalog, call_federated_with_hooks,
 };
 use crate::types::ToolServerConfig;
+use apeiron::map::hashtrinity::Table;
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
-    Json, Router,
 };
 use conduit::hooks::HookBus;
-use apeiron::map::apeiron::Table;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;

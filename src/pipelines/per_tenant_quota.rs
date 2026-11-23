@@ -85,10 +85,7 @@ impl PerTenantQuota {
     /// Read every tenant's state, for `/admin/quotas` style diagnostics.
     pub fn snapshot_all(&self) -> Vec<(String, TenantState)> {
         let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        guard
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
+        guard.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
     pub fn tenant_count(&self) -> usize {
@@ -166,7 +163,10 @@ mod tests {
         let row = q.snapshot("acme").unwrap();
         assert_eq!(row.quota.pending, 1);
         assert_eq!(row.quota.spent, 0);
-        assert_eq!(row.voided, 1, "void path must track VoidSpend op-count separately from admit");
+        assert_eq!(
+            row.voided, 1,
+            "void path must track VoidSpend op-count separately from admit"
+        );
     }
 
     #[test]
