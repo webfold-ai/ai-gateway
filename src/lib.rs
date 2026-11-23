@@ -15,6 +15,7 @@ pub mod providers;
 pub mod routes;
 pub mod state;
 pub mod types;
+pub mod wire;
 
 pub use axum;
 pub use reqwest;

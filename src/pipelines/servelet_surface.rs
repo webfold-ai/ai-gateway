@@ -67,30 +67,43 @@ async fn axum_to_servelet(response: axum::response::Response) -> Response {
     out
 }
 
-/// The payload, read the way the axum stack reads it.
+/// The content type this surface speaks.
+fn speaks_json(req: &Request) -> bool {
+    req.headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            let value = value.split(';').next().unwrap_or("").trim();
+            value.eq_ignore_ascii_case("application/json")
+        })
+        .unwrap_or(false)
+}
+
+/// The payload, read through the gateway's wire module.
 ///
-/// The request is rebuilt as an axum request and handed to axum's own JSON extractor, so the
-/// rules are axum's rules: a body without a JSON content type is refused with 415, a malformed
-/// body with 400, and the wording is axum's wording. The two stacks therefore cannot drift on
-/// what a body is allowed to be - this is the last place axum's extractor is used, and it is
-/// what makes the refusals identical rather than merely similar.
-async fn axum_json<T: serde::de::DeserializeOwned>(
-    req: &Request,
-) -> Result<T, axum::response::Response> {
-    let mut builder = axum::http::Request::builder()
-        .method(req.method.as_str())
-        .uri(req.uri.to_string());
-    for (name, value) in req.headers().iter() {
-        if let Ok(text) = value.to_str() {
-            builder = builder.header(name, text);
-        }
+/// The wire belongs to wirefold: `crate::wire` parses the body on wirefold's JSON surface. The
+/// content-type rule is kept here because it is part of the contract, not part of the codec:
+/// this endpoint speaks JSON, and a body that says otherwise is refused with 415 the way the
+/// axum stack refuses it.
+async fn read_payload<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T, Response> {
+    if !speaks_json(req) {
+        return Err(Response::new(
+            servelet_core::StatusCode::from_u16(415)
+                .unwrap_or(servelet_core::StatusCode::BAD_REQUEST),
+            br#"{"error":"unsupported media type: this endpoint speaks application/json"}"#
+                .to_vec(),
+        ));
     }
-    let request = builder
-        .body(axum::body::Body::from(req.body.clone()))
-        .expect("request");
-    match axum::extract::Json::<T>::from_request(request, &()).await {
-        Ok(payload) => Ok(payload.0),
-        Err(rejection) => Err(rejection.into_response()),
+    match crate::wire::parse::<T>(&req.body) {
+        Ok(payload) => Ok(payload),
+        Err(error) => {
+            let body = serde_json::json!({ "error": error.to_string() }).to_string();
+            Err(Response::new(
+                servelet_core::StatusCode::from_u16(400)
+                    .unwrap_or(servelet_core::StatusCode::BAD_REQUEST),
+                body.into_bytes(),
+            ))
+        }
     }
 }
 
@@ -100,9 +113,9 @@ async fn chat_completions(state: Arc<AppState>, req: Request) -> Response {
     if models.is_empty() {
         return Response::new(StatusCode::NOT_FOUND, Vec::new());
     }
-    let payload: ChatCompletionRequest = match axum_json::<ChatCompletionRequest>(&req).await {
+    let payload: ChatCompletionRequest = match read_payload::<ChatCompletionRequest>(&req).await {
         Ok(payload) => payload,
-        Err(rejection) => return axum_to_servelet(rejection).await,
+        Err(refusal) => return refusal,
     };
     // Streaming is NOT served here yet: servelet's response body is a byte buffer, so an SSE
     // answer would be buffered into one chunk and the client would stop seeing tokens as they
@@ -132,9 +145,9 @@ async fn completions(state: Arc<AppState>, req: Request) -> Response {
     if models.is_empty() {
         return Response::new(StatusCode::NOT_FOUND, Vec::new());
     }
-    let payload: CompletionRequest = match axum_json::<CompletionRequest>(&req).await {
+    let payload: CompletionRequest = match read_payload::<CompletionRequest>(&req).await {
         Ok(payload) => payload,
-        Err(rejection) => return axum_to_servelet(rejection).await,
+        Err(refusal) => return refusal,
     };
     let registry = state.model_registry();
     let response = pipeline::completions(State(registry), Json(payload), models).await;
@@ -147,9 +160,9 @@ async fn embeddings(state: Arc<AppState>, req: Request) -> Response {
     if models.is_empty() {
         return Response::new(StatusCode::NOT_FOUND, Vec::new());
     }
-    let payload: EmbeddingsRequest = match axum_json::<EmbeddingsRequest>(&req).await {
+    let payload: EmbeddingsRequest = match read_payload::<EmbeddingsRequest>(&req).await {
         Ok(payload) => payload,
-        Err(rejection) => return axum_to_servelet(rejection).await,
+        Err(refusal) => return refusal,
     };
     let registry = state.model_registry();
     let response = pipeline::embeddings(State(registry), Json(payload), models).await;
@@ -161,7 +174,7 @@ async fn models(state: Arc<AppState>, _req: Request) -> Response {
     let available = current_models(&state);
     let registry = state.model_registry();
     let info = registry.get_filtered_model_info(&available);
-    let body = serde_json::to_vec(&info).unwrap_or_else(|_| b"[]".to_vec());
+    let body = crate::wire::render(&info).unwrap_or_else(|_| b"[]".to_vec());
     let mut response = Response::new(StatusCode::OK, body);
     response.headers_mut().insert(
         "content-type",

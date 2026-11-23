@@ -79,7 +79,7 @@ telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913
 # (`sha256`, `hmac_sha256`, `rand_bytes`). wirefold: the `Error` type and the `codec` (`compress`/`decompress`).
 # Both at the pins wirefold itself uses, so the graph carries one apeiron.
 apeiron = { git = "https://github.com/webfold-ai/apeiron", rev = "d0eda3226193542949306f767d7280404921546f" }
-wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "c03062ef886f16948a2b0ba1c7086c1c0b3da272", features = ["error", "codec", "syntax"] }
+wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "28d875794d4541eb952d23984be411348dc3f1c0", features = ["error", "codec", "syntax", "serde"] }
 
 # pipelines::switchyard -- Switchyard/Endpoint/Tier/Role/Strategy/Need/Destination, PLUS
 # TimGate/TimVerdict/tim_consult/tim_gate_of, come from here now (2026-09-21), not
