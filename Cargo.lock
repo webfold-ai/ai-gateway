@@ -146,6 +146,14 @@ dependencies = [
 [[package]]
 name = "apeiron"
 version = "0.1.0"
+source = "git+https://github.com/webfold-ai/apeiron?rev=85b404b8dc89903c5c588a2cd1d10bfa5b9e64bc#85b404b8dc89903c5c588a2cd1d10bfa5b9e64bc"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "apeiron"
+version = "0.1.0"
 source = "git+https://github.com/webfold-ai/apeiron?rev=95610894305f936d79a477bd96314d54ff9157b2#95610894305f936d79a477bd96314d54ff9157b2"
 dependencies = [
  "libc",
@@ -1705,7 +1713,7 @@ dependencies = [
  "ed25519-compact",
  "futures-util",
  "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/hashtrinity?rev=2c36b995c82c073c71df7c28b14c62665d62cbf0)",
- "kleis",
+ "kleis 0.1.0 (git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16)",
  "operately-sdk",
  "oxc",
  "ptyktos-redact",
@@ -1713,7 +1721,7 @@ dependencies = [
  "reqwest 0.12.28",
  "ring",
  "rquickjs 0.11.0",
- "iotadb-log",
+ "sangdb-log",
  "serde",
  "serde_json",
  "taskbus-outbox",
@@ -3586,6 +3594,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml 0.9.34+deprecated",
+ "servelet-core",
+ "servelet-router",
  "sqlx",
  "surf",
  "surf-vcr",
@@ -3603,7 +3613,7 @@ dependencies = [
  "utoipa-scalar",
  "utoipa-swagger-ui",
  "uuid",
- "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272)",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0)",
  "wiremock",
  "yup-oauth2",
 ]
@@ -4358,6 +4368,11 @@ dependencies = [
 [[package]]
 name = "kleis"
 version = "0.1.0"
+source = "git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
+
+[[package]]
+name = "kleis"
+version = "0.1.0"
 source = "git+https://github.com/webfold-ai/iotadb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
 
 [[package]]
@@ -4671,7 +4686,7 @@ version = "0.1.0"
 source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
 dependencies = [
  "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
- "kleis",
+ "kleis 0.1.0 (git+https://github.com/webfold-ai/iotadb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16)",
  "pii-core",
  "sangsec 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?branch=main)",
  "serde_json",
@@ -7460,9 +7475,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "iotadb-log"
+name = "sangdb-log"
 version = "0.1.0"
-source = "git+https://github.com/webfold-ai/iotadb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
+source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
 
 [[package]]
 name = "sangsec"
@@ -7822,6 +7837,25 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
+]
+
+[[package]]
+name = "servelet-core"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
+dependencies = [
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0)",
+]
+
+[[package]]
+name = "servelet-router"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
+dependencies = [
+ "servelet-core",
+ "tokio",
+ "tracing",
+ "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0)",
 ]
 
 [[package]]
@@ -8976,7 +9010,7 @@ name = "taskq"
 version = "0.1.0"
 source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98ba7be2b2ad"
 dependencies = [
- "iotadb-log",
+ "sangdb-log",
  "taskq-core",
 ]
 
@@ -10558,6 +10592,16 @@ dependencies = [
 [[package]]
 name = "wirefold"
 version = "0.1.0"
+source = "git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0#28d875794d4541eb952d23984be411348dc3f1c0"
+dependencies = [
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=85b404b8dc89903c5c588a2cd1d10bfa5b9e64bc)",
+ "serde",
+ "wirefold_derive 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0)",
+]
+
+[[package]]
+name = "wirefold"
+version = "0.1.0"
 source = "git+https://github.com/webfold-ai/wirefold?rev=98df8bfb8051fb24ca43ce3ddc446641684ef8f9#98df8bfb8051fb24ca43ce3ddc446641684ef8f9"
 dependencies = [
  "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=1c3d4a1da565cde409f6f3cb343086aa6853eb9c)",
@@ -10569,7 +10613,6 @@ version = "0.1.0"
 source = "git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272#c03062ef886f16948a2b0ba1c7086c1c0b3da272"
 dependencies = [
  "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=d0eda3226193542949306f767d7280404921546f)",
- "wirefold_derive 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272)",
 ]
 
 [[package]]
@@ -10584,7 +10627,7 @@ dependencies = [
 [[package]]
 name = "wirefold_derive"
 version = "0.1.0"
-source = "git+https://github.com/webfold-ai/wirefold?rev=c03062ef886f16948a2b0ba1c7086c1c0b3da272#c03062ef886f16948a2b0ba1c7086c1c0b3da272"
+source = "git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0#28d875794d4541eb952d23984be411348dc3f1c0"
 
 [[package]]
 name = "wirefold_derive"
