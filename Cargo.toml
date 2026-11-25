@@ -19,6 +19,7 @@ reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
 # with a byte-identical comparison per route (tests/servelet_surface_test.rs).
 servelet-core = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
 servelet-router = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
+servelet-h1 = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
 serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
@@ -134,7 +135,7 @@ name = "hub_lib"
 path = "src/lib.rs"
 
 [features]
-servelet-surface = ["dep:servelet-core", "dep:servelet-router"]
+servelet-surface = ["dep:servelet-core", "dep:servelet-router", "dep:servelet-h1"]
 # Opt-in backend swap: when enabled, the Anthropic and Azure providers' HTTP client uses Ptyktos/transport's
 # rustls + pkarr-aware client instead of reqwest (Phase 4.2 of RFC 0023). The `transport` crate itself is always
 # built, because the dialkey publisher uses it; this flag only selects the client.

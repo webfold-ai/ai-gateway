@@ -180,3 +180,34 @@ async fn a_malformed_body_is_refused_identically_on_both_stacks() {
     assert_eq!(axum_status, 400);
     assert_eq!(servelet_status, axum_status);
 }
+
+/// With no configuration, the pipeline answers 404 with an empty body on both stacks.
+///
+/// The axum surface's no-config router answers exactly that for every path it is given, and
+/// the servelet surface answers it for the routes it has and for the paths it does not. The
+/// comparison is against that router - the one the axum process actually serves when there is
+/// no configuration - and not against the operator router, whose gate answers 401 first.
+#[tokio::test]
+async fn no_configuration_answers_identically_on_both_stacks() {
+    let mut config = test_config();
+    config.pipelines.clear();
+    let state = Arc::new(AppState::new(config).expect("state"));
+
+    let axum_router = hub_lib::routes::create_no_config_router();
+    let servelet_router =
+        hub_lib::pipelines::servelet_surface::create_servelet_pipeline(Arc::clone(&state));
+
+    for path in ["/chat/completions", "/models", "/nothing"] {
+        let (axum_status, axum_body) = axum_answer(&axum_router, "GET", path, "").await;
+        let (servelet_status, servelet_body) =
+            servelet_answer(&servelet_router, "GET", path, "").await;
+        assert_eq!(
+            axum_status, servelet_status,
+            "{path}: the two stacks answered with different statuses"
+        );
+        assert_eq!(
+            axum_body, servelet_body,
+            "{path}: the two stacks answered with different bytes"
+        );
+    }
+}

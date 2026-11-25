@@ -1,6 +1,10 @@
+#[cfg(not(feature = "servelet-surface"))]
+use hub_lib::routes;
 use hub_lib::types::GatewayConfig;
-use hub_lib::{config, routes, state::AppState};
+use hub_lib::{config, state::AppState};
 use std::sync::Arc;
+// The management server's tracing layer is axum's in both arms: the management router is a
+// separate surface and moves with its own slice.
 use tower_http::trace::{DefaultMakeSpan, TraceLayer};
 use tracing::{Level, debug, error, info};
 
@@ -162,7 +166,10 @@ async fn main() -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("Failed to create app state: {e}"))?,
     );
 
-    // Create LLM Gateway router
+    // Create LLM Gateway router. On the house stack the process serves servelet; the axum
+    // router is still built when the feature is off, because axum is the default until the
+    // port is finished.
+    #[cfg(not(feature = "servelet-surface"))]
     let gateway_router = routes::create_router(app_state.clone());
 
     // Start configuration polling only in database mode
@@ -240,10 +247,15 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    // Apply tracing layer to gateway router
+    // The gateway's application. On the house stack the servelet surface carries its own
+    // tracing layer (one span per request, the same fields); on axum the TraceLayer is added
+    // here.
+    #[cfg(not(feature = "servelet-surface"))]
     let gateway_app = gateway_router.layer(
         TraceLayer::new_for_http().make_span_with(DefaultMakeSpan::default().include_headers(true)),
     );
+    #[cfg(feature = "servelet-surface")]
+    let gateway_app = hub_lib::routes_servelet::create_servelet_router(app_state.clone());
 
     // Get port configurations
     let gateway_port = std::env::var("PORT").unwrap_or_else(|_| DEFAULT_PORT.to_string());
@@ -291,8 +303,19 @@ async fn main() -> anyhow::Result<()> {
                     .make_span_with(DefaultMakeSpan::default().include_headers(true)),
             );
 
+            // `tokio::select!` cannot carry a `#[cfg]` on a branch, so the gateway's future
+            // is built per arm and the select arms are plain futures.
+            #[cfg(feature = "servelet-surface")]
+            let gateway_server = servelet_h1::serve_gracefully(
+                gateway_listener,
+                gateway_app,
+                Duration::from_secs(30),
+            );
+            #[cfg(not(feature = "servelet-surface"))]
+            let gateway_server = axum::serve(gateway_listener, gateway_app);
+
             tokio::select! {
-                res = axum::serve(gateway_listener, gateway_app) => {
+                res = gateway_server => {
                     if let Err(e) = res {
                         error!("LLM Gateway server failed: {}", e);
                     }
@@ -306,10 +329,23 @@ async fn main() -> anyhow::Result<()> {
         }
         None => {
             // YAML mode - only start the gateway server
-            let app = gateway_app;
-            axum::serve(gateway_listener, app)
+            #[cfg(feature = "servelet-surface")]
+            {
+                servelet_h1::serve_gracefully(
+                    gateway_listener,
+                    gateway_app,
+                    Duration::from_secs(30),
+                )
                 .await
                 .map_err(|e| anyhow::anyhow!("LLM Gateway server failed: {e}"))?;
+            }
+            #[cfg(not(feature = "servelet-surface"))]
+            {
+                let app = gateway_app;
+                axum::serve(gateway_listener, app)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("LLM Gateway server failed: {e}"))?;
+            }
         }
     }
 
