@@ -113,7 +113,7 @@ fn bump(mut old: Vec<(u16, i32)>, new: Vec<(u16, i32)>) -> Vec<(u16, i32)> {
     old
 }
 
-/// **The merge as a commutative monoid** — this is the bound `the ops stack::runtime::cluster::Cluster::preduce`
+/// **The merge as a commutative monoid** — this is the bound `bedrock::runtime::cluster::Cluster::preduce`
 /// requires (`M: Sum`), so a distributed fold is `pmap_at(fold shard)` then `preduce(merge)` with
 /// nothing new to write. Schedule-freedom is proven on both sides and they are the same fact:
 /// `Web.preduce_schedule_free` (the aggregate does not depend on which order nodes respond) is
@@ -139,7 +139,7 @@ impl std::iter::Sum for CountLM {
 
 /// The fold-model's mutable training state — the counts, exactly mergeable and unfoldable.
 ///
-/// `Clone` is what lets a `CountLM` be a cluster node state: `the ops stack::runtime::cluster::Cluster` requires
+/// `Clone` is what lets a `CountLM` be a cluster node state: `bedrock::runtime::cluster::Cluster` requires
 /// `S: Clone + Send` for `pmap_at`, and `preduce` maps `&S → M` to sum. The clone is a Table copy,
 /// paid once per node per sweep — cheap next to the fold it carries.
 #[derive(Clone)]

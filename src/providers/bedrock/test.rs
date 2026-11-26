@@ -65,7 +65,7 @@ fn get_test_model_config(
     crate::config::models::ModelConfig {
         key: "test-model".to_string(),
         r#type: model_type.to_string(),
-        provider: "the ops stack".to_string(),
+        provider: "bedrock".to_string(),
         params,
     }
 }

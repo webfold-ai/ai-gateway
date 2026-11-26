@@ -255,7 +255,7 @@ mod tests {
                 "bedrock-runtime.us-east-1.amazonaws.com",
                 443,
                 1,
-                "the ops stack",
+                "bedrock",
             ),
         ]);
         let mut seen = std::collections::HashSet::new();

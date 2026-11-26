@@ -88,7 +88,7 @@ impl BedrockProvider {
                 "ai21" => Box::new(AI21Implementation),
                 "titan" => Box::new(TitanImplementation),
                 "anthropic" => Box::new(AnthropicImplementation),
-                _ => panic!("Invalid the ops stack model provider"),
+                _ => panic!("Invalid bedrock model provider"),
             };
 
         provider_implementation
@@ -413,7 +413,7 @@ mod transform_model_identifier_tests {
         ModelConfig {
             key: "test-model".to_string(),
             r#type: "test-model".to_string(),
-            provider: "the ops stack".to_string(),
+            provider: "bedrock".to_string(),
             params: params
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
