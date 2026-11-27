@@ -17,9 +17,9 @@ reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
 # The house HTTP stack, for the migration off axum. OFF by default until the surface is
 # complete; the axum stack stays the served one until then, and the port lands route by route
 # with a byte-identical comparison per route (tests/servelet_surface_test.rs).
-servelet-core = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
-servelet-router = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
-servelet-h1 = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
+servelet-core = { git = "https://github.com/webfold-ai/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
+servelet-router = { git = "https://github.com/webfold-ai/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
+servelet-h1 = { git = "https://github.com/webfold-ai/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5", optional = true }
 serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
@@ -74,7 +74,7 @@ regex = "1"
 # ruleset when built via TelosEngine::from_repo(margin_repo_root).
 # Pinned to the independent telos repo at its current main HEAD -- not a floating
 # branch, so `cargo update -p telos-client` is the only thing that can move this.
-telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913733a9f6a6d0064fb4c3ab52746f9d7", package = "telos-client" }
+telos-client = { git = "https://github.com/webfold-ai/telos.git", rev = "33a8aea913733a9f6a6d0064fb4c3ab52746f9d7", package = "telos-client" }
 
 # apeiron: `Table`, `Monoid`, `Regen` (the pipelines' maps and the countlm/boost folds) and the crypto helpers
 # (`sha256`, `hmac_sha256`, `rand_bytes`). wirefold: the `Error` type and the `codec` (`compress`/`decompress`).
@@ -95,10 +95,15 @@ wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "28d875794d45
 # source keeps one guardfold in the graph; Cargo.lock pins it (>= 28a6048: wirefold consult, configurable deadline).
 guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
 
+# HOLDOUTS on the old org URL (guardfold, relayfold, transport, conduit, biota, sentryfold): each is either named UNPINNED
+# by another crate in this graph (modelfold, relayfold, conduit at the revisions the lock carries), so one source keeps
+# one copy and a lone URL change here splits it into two incompatible copies (measured: guardfold x2, transport x2,
+# relayfold re-resolved to a newer commit), or has no home in webfold-ai (biota; sentryfold moved to terredactal with an
+# incompatible API). They move together with their dependents, not one at a time.
 # Ptyktos/relayfold: upstream selection, load balancing and health for the provider pool (RFC 0023 section 3.1).
 relayfold = { git = "https://github.com/Ptyktos/relayfold", rev = "afed0355a5b51777b085473a29720d35ecdf671d", package = "relayfold" }
-# Ptyktos/sangsec: the platform-native rule form (SecRule), used by the supplemental prompt-injection signal.
-sangsec = { git = "https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git", rev = "8311a50766eb397042cd0bde9c157182f7738b5a" }
+# webfold-ai/talon (package `sangsec`, formerly Ptyktos/sangsec): the platform-native rule form (SecRule), used by the supplemental prompt-injection signal.
+sangsec = { git = "https://github.com/webfold-ai/talon", rev = "8311a50766eb397042cd0bde9c157182f7738b5a" }
 
 
 # Phase 2.5 slice 2/2 — dialkey publishing mirrors fleet-daemon/src/main.rs
@@ -118,13 +123,15 @@ biota-metrics = { git = "https://github.com/Ptyktos/biota", branch = "main", pac
 # local relative path that only resolves inside one specific checkout layout).
 sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", rev = "31ef47d19d39846b69a0e820e3ab221657cfdbbf", features = ["pii-consult"] }
 
-# Headroom's maintained crates.io release. The former private Ptyktos/headroom
-# repository was deleted after its source moved into ptyktos-coding-agent, so
-# pinning the dead URL made every clean build fail before compilation. The
-# published crate keeps the same `headroom_core` library name and the APIs this
-# gateway uses; `default-features = false` keeps the optional ONNX/ML stack out
-# of the production build.
-headroom-core = { git = "https://github.com/Ptyktos/ptyktos-coding-agent", rev = "a9810524ace11dd3ff4e48d0fcf6c63e74c9c915", package = "headroom-core", default-features = false }
+# Headroom's compression core. It is NOT on crates.io under this name (`aphrodite-headroom-core` is a different
+# publication). The source is the upstream project (headroomlabs-ai/headroom) as vendored into the former
+# ptyktos-coding-agent repository, now webfold-ai/peregrine-agent, at the pinned revision below; that revision is
+# still in the renamed repository's history although the current tree no longer carries the copy. Pointing straight
+# at upstream was tried at two revisions and fails to resolve against this lock (native-library `links` conflicts on
+# sqlite3 and tree-sitter-language), so the vendored revision stays until the dependency set is aligned.
+# `default-features = false` keeps the optional ONNX/ML stack out of the production build, which is also why
+# `headroom_compress::classify` exists.
+headroom-core = { git = "https://github.com/webfold-ai/peregrine-agent", rev = "a9810524ace11dd3ff4e48d0fcf6c63e74c9c915", package = "headroom-core", default-features = false }
 
 # Ptyktos/conduit: resource/context aggregation middleware (MCP client + federation, the hooks surface used by
 # pipelines::tools::federation::call_federated_with_hooks).
@@ -159,8 +166,8 @@ testcontainers = "0.20.0"
 testcontainers-modules = { version = "0.8.0", features = ["postgres"] }
 axum-test = "17"
 # The house HTTP stack, for the bench that compares it with axum (see [[bench]] http_stack).
-servelet-core = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
-servelet-router = { git = "https://github.com/Ptyktos/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
+servelet-core = { git = "https://github.com/webfold-ai/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
+servelet-router = { git = "https://github.com/webfold-ai/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "migrate"] }
 tokio = { version = "1.45.0", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }
