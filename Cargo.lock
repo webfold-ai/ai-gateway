@@ -2597,7 +2597,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3574,6 +3574,7 @@ dependencies = [
  "serde_json",
  "serde_yaml 0.9.34+deprecated",
  "servelet-core",
+ "servelet-h1",
  "servelet-router",
  "sqlx",
  "surf",
@@ -3769,7 +3770,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -4656,7 +4657,7 @@ source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5a
 dependencies = [
  "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
  "kleis 0.1.0 (git+https://github.com/webfold-ai/iotadb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16)",
- "pii-core",
+ "pii-core 0.1.0 (git+https://github.com/sanguinehost/pii-svc.git)",
  "sangsec 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?branch=main)",
  "serde_json",
 ]
@@ -5947,6 +5948,17 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 [[package]]
 name = "pii-core"
 version = "0.1.0"
+source = "git+https://github.com/webfold-ai/terredactal?rev=b9ec6403f0b2a8a18a170f82af8bee12bfb35b55#b9ec6403f0b2a8a18a170f82af8bee12bfb35b55"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "pii-core"
+version = "0.1.0"
 source = "git+https://github.com/sanguinehost/pii-svc.git#49f780ea3b8b8ec1bd5c863030656228fe9f748c"
 dependencies = [
  "anyhow",
@@ -6272,7 +6284,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls 0.23.46",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "thiserror 2.0.20",
  "tokio",
  "tracing",
@@ -6310,9 +6322,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6679,15 +6691,6 @@ name = "relayfold"
 version = "0.1.0"
 source = "git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d#afed0355a5b51777b085473a29720d35ecdf671d"
 dependencies = [
- "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=98df8bfb8051fb24ca43ce3ddc446641684ef8f9)",
-]
-
-[[package]]
-name = "relayfold-agents"
-version = "0.1.0"
-source = "git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d#afed0355a5b51777b085473a29720d35ecdf671d"
-dependencies = [
- "tokio",
  "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=98df8bfb8051fb24ca43ce3ddc446641684ef8f9)",
 ]
 
@@ -7220,7 +7223,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7327,7 +7330,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7578,11 +7581,9 @@ checksum = "388a1df253eca08550bef6c72392cfe7c30914bf41df5269b68cbd6ff8f570a3"
 [[package]]
 name = "sentryfold"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sentryfold.git?rev=31ef47d19d39846b69a0e820e3ab221657cfdbbf#31ef47d19d39846b69a0e820e3ab221657cfdbbf"
+source = "git+https://github.com/webfold-ai/terredactal?rev=b9ec6403f0b2a8a18a170f82af8bee12bfb35b55#b9ec6403f0b2a8a18a170f82af8bee12bfb35b55"
 dependencies = [
- "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
- "relayfold-agents",
- "reqwest 0.12.28",
+ "pii-core 0.1.0 (git+https://github.com/webfold-ai/terredactal?rev=b9ec6403f0b2a8a18a170f82af8bee12bfb35b55)",
 ]
 
 [[package]]
@@ -7770,6 +7771,17 @@ version = "0.1.0"
 source = "git+https://github.com/webfold-ai/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
 dependencies = [
  "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0)",
+]
+
+[[package]]
+name = "servelet-h1"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
+dependencies = [
+ "servelet-core",
+ "servelet-router",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -9003,7 +9015,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -10306,7 +10318,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
