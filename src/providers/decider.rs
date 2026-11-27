@@ -35,6 +35,9 @@ use crate::types::ProviderType;
 
 /// Where the witnesses live. A path, so a stage is a file and not a rebuild.
 pub const EXAMPLES_ENV: &str = "DECIDER_EXAMPLES";
+/// Where an `escalate` goes. The full chat-completions URL of the arm that should serve what this
+/// decider declines; absent, an escalate is returned to the caller rather than silently dropped.
+pub const ESCALATE_ENV: &str = "DECIDER_ESCALATE_URL";
 /// The feature budget the distilled unit is given. Small on purpose: a decider is an arm, not a
 /// model, and this is the knob that says so.
 pub const BUCKETS_ENV: &str = "DECIDER_BUCKETS";
@@ -46,6 +49,9 @@ pub struct DeciderProvider {
     labels: Vec<String>,
     witnesses: usize,
     holdout: Option<f64>,
+    /// The escalate arm, when one is configured. `guardfold::switchyard` decides whether it can
+    /// hold the request; this provider only forwards.
+    escalator: Option<guardfold::switchyard::Switchyard>,
 }
 
 /// Read `{"text","class"}` lines into witnesses, assigning a class index per distinct label in
@@ -138,6 +144,24 @@ fn completion(
 }
 
 impl DeciderProvider {
+    /// Where an escalated request should go, per `switchyard`. `None` means "no arm can hold it",
+    /// with the reason attached so the caller is not told a bland "escalate" when the truth is
+    /// "refused".
+    fn escalate_to(&self, prompt: &str, tokens: u32) -> Option<String> {
+        let yard = self.escalator.as_ref()?;
+        let need = guardfold::switchyard::Need::new(prompt, tokens);
+        match yard.route(&need) {
+            guardfold::switchyard::Destination::Model { endpoint, why } => {
+                tracing::info!(target: "decider", arm = %endpoint.name, why, "escalating");
+                Some(endpoint.url.clone())
+            }
+            guardfold::switchyard::Destination::Refused { reason } => {
+                tracing::warn!(target: "decider", %reason, "escalate refused by the switchyard");
+                None
+            }
+        }
+    }
+
     fn decide_text(&self, prompt: &str) -> (String, &'static str) {
         let Some(unit) = self.unit.as_ref() else {
             return (String::new(), "escalate");
@@ -159,12 +183,45 @@ impl Provider for DeciderProvider {
     {
         let (unit, labels, witnesses) = load();
         let holdout = unit.as_ref().and_then(|u| u.holdout_accuracy());
+        let escalate_url = std::env::var(ESCALATE_ENV).ok().filter(|u| !u.is_empty());
+        let escalator = escalate_url.as_ref().map(|url| {
+            guardfold::switchyard::Switchyard::new(vec![guardfold::switchyard::Endpoint::new(
+                "escalate",
+                url,
+                guardfold::switchyard::Tier::Frontier,
+                32_768,
+                true,
+            )])
+        });
+        // A decider with no holdout number is one nobody has checked; say so at startup rather than
+        // discover it from a bad answer in production.
+        match holdout {
+            Some(h) => tracing::info!(
+                target: "decider",
+                arm = %config.key,
+                witnesses,
+                classes = labels.len(),
+                holdout = format_args!("{:.4}", h),
+                escalate = escalate_url.is_some(),
+                "decider arm ready"
+            ),
+            None => tracing::warn!(
+                target: "decider",
+                arm = %config.key,
+                witnesses,
+                classes = labels.len(),
+                escalate = escalate_url.is_some(),
+                "decider arm has no holdout accuracy - it is untrained or too small to split; \
+                 every request will escalate"
+            ),
+        }
         Self {
             key: config.key.clone(),
             unit: unit.map(Arc::new),
             labels,
             witnesses,
             holdout,
+            escalator,
         }
     }
 
@@ -196,7 +253,27 @@ impl Provider for DeciderProvider {
             .ok_or(StatusCode::BAD_REQUEST)?;
         let prompt_tokens = (prompt.split_whitespace().count() as u32).max(1);
         let (text, finish) = self.decide_text(&prompt);
-        Ok(completion(&self.key, text, finish, prompt_tokens))
+        if finish != "escalate" {
+            return Ok(completion(&self.key, text, finish, prompt_tokens));
+        }
+        // Escalate: the switchyard picks the arm, this provider forwards the request unchanged so
+        // the client sees one OpenAI response whichever arm answered.
+        if let Some(target) = self.escalate_to(&prompt, prompt_tokens) {
+            let body = serde_json::json!({
+                "model": _model_config.r#type,
+                "messages": payload.messages,
+            });
+            match reqwest::Client::new().post(&target).json(&body).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(parsed) = resp.json::<ChatCompletion>().await {
+                        return Ok(ChatCompletionResponse::NonStream(parsed));
+                    }
+                }
+                Ok(resp) => tracing::warn!(target: "decider", status = %resp.status(), "escalate arm refused"),
+                Err(e) => tracing::warn!(target: "decider", error = %e, "escalate arm unreachable"),
+            }
+        }
+        Ok(completion(&self.key, text, "escalate", prompt_tokens))
     }
 
     async fn completions(
