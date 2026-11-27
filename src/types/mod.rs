@@ -34,6 +34,9 @@ pub enum ProviderType {
     Bedrock,
     #[serde(rename = "vertexai")]
     VertexAI,
+    /// A decision arm distilled by `autofold`, served on the same route as a model.
+    #[serde(rename = "decider")]
+    Decider,
 }
 
 impl std::fmt::Display for ProviderType {
@@ -44,6 +47,7 @@ impl std::fmt::Display for ProviderType {
             ProviderType::Anthropic => write!(f, "anthropic"),
             ProviderType::Bedrock => write!(f, "the ops stack"),
             ProviderType::VertexAI => write!(f, "vertexai"),
+            ProviderType::Decider => write!(f, "decider"),
         }
     }
 }
@@ -58,6 +62,7 @@ impl std::str::FromStr for ProviderType {
             "anthropic" => Ok(ProviderType::Anthropic),
             "the ops stack" => Ok(ProviderType::Bedrock),
             "vertexai" => Ok(ProviderType::VertexAI),
+            "decider" => Ok(ProviderType::Decider),
             _ => Err(format!("Unknown provider type: {s}")),
         }
     }

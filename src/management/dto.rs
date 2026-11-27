@@ -177,6 +177,12 @@ impl<'de> serde::Deserialize<'de> for CreateProviderRequest {
                     })?;
                 ProviderConfig::VertexAI(config)
             }
+            ProviderType::Decider => {
+                return Err(D::Error::custom(
+                    "a decider arm is not configurable through this endpoint: it is distilled from \
+                     the witnesses at DECIDER_EXAMPLES and takes no provider config",
+                ));
+            }
         };
 
         Ok(CreateProviderRequest {
@@ -306,6 +312,12 @@ impl<'de> serde::Deserialize<'de> for ProviderResponse {
                         D::Error::custom(format!("Failed to deserialize VertexAI config: {e}"))
                     })?;
                 ProviderConfig::VertexAI(config)
+            }
+            ProviderType::Decider => {
+                return Err(D::Error::custom(
+                    "a decider arm is not configurable through this endpoint: it is distilled from \
+                     the witnesses at DECIDER_EXAMPLES and takes no provider config",
+                ));
             }
         };
 

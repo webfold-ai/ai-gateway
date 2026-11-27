@@ -43,5 +43,6 @@ pub fn get_vendor_name(provider_type: &ProviderType) -> Cow<'static, str> {
         ProviderType::Anthropic => Cow::Borrowed("Anthropic"),
         ProviderType::Bedrock => Cow::Borrowed("AWS"),
         ProviderType::VertexAI => Cow::Borrowed("Google"),
+        ProviderType::Decider => Cow::Borrowed("decider"),
     }
 }

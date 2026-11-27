@@ -140,6 +140,13 @@ impl ProviderService {
                     serde_json::from_value(config_details.clone())?;
                 ProviderConfig::VertexAI(config)
             }
+            ProviderType::Decider => {
+                return Err(ApiError::ValidationError(
+                    "a decider arm is not configurable through this endpoint: it is distilled from \
+                     the witnesses at DECIDER_EXAMPLES and takes no provider config"
+                        .to_string(),
+                ));
+            }
         };
         Ok(config_enum)
     }

@@ -94,6 +94,8 @@ wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "28d875794d45
 # Unpinned in the manifest on purpose: another dependency names the same Ptyktos/guardfold source, so one
 # source keeps one guardfold in the graph; Cargo.lock pins it (>= 28a6048: wirefold consult, configurable deadline).
 guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
+# The decision arm: `AutoUnit::distill` + `decide` -> `Decision::{FastPath, Deopt}`. Pinned by rev.
+autofold = { git = "https://github.com/webfold-ai/autofold", rev = "2204d4dd02d74fc0b1afc9385b1c9b827716cfaf" }
 
 # HOLDOUTS on the old org URL (guardfold, relayfold, transport, conduit, biota): each is either named UNPINNED
 # by another crate in this graph (modelfold, relayfold, conduit at the revisions the lock carries), so one source keeps
