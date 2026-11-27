@@ -61,7 +61,7 @@ tower-http = { version = "0.6.2", features = ["trace"] }
 uuid = { version = "1.16.0", features = ["v4", "serde"] }
 
 # Database dependencies - always available now
-sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "postgres", "macros", "chrono", "uuid", "json", "migrate"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-native-tls", "postgres", "macros", "chrono", "uuid", "json", "migrate"] }
 
 # OpenAPI documentation dependencies
 utoipa = { version = "5.0.0", features = ["axum_extras", "chrono", "uuid", "openapi_extensions"] }
@@ -165,7 +165,7 @@ axum-test = "17"
 # The house HTTP stack, for the bench that compares it with axum (see [[bench]] http_stack).
 servelet-core = { git = "https://github.com/webfold-ai/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
 servelet-router = { git = "https://github.com/webfold-ai/servelet", rev = "9cf4512e0290c56656b1a633c31b3ec1814832c5" }
-sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "migrate"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "migrate"] }
 tokio = { version = "1.45.0", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }
 
