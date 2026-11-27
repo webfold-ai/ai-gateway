@@ -48,7 +48,7 @@ pub fn build_pipeline() -> CompressionPipeline {
     let config = PipelineConfig::from_default_str();
     CompressionPipeline::builder()
         .with_reformat(JsonMinifier)
-        .with_reformat(LogTemplate::new(config.reformat.log_template.clone()))
+        .with_reformat(LogTemplate::new(config.reformat.log_template))
         .with_config(config)
         .build()
 }

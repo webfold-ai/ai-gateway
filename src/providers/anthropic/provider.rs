@@ -12,7 +12,6 @@ use crate::providers::provider::Provider;
 use crate::types::ProviderType;
 
 pub struct AnthropicProvider {
-    api_key: String,
     config: ProviderConfig,
     http_client: AnthropicHttp,
 }
@@ -21,7 +20,6 @@ pub struct AnthropicProvider {
 impl Provider for AnthropicProvider {
     fn new(config: &ProviderConfig) -> Self {
         Self {
-            api_key: config.api_key.clone(),
             config: config.clone(),
             http_client: AnthropicHttp::new(config.api_key.clone()),
         }

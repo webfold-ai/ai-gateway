@@ -81,7 +81,7 @@ mod reqwest_impl {
                 VertexAuth::TestToken => req.bearer_auth("test-token-for-vertex-ai"),
                 VertexAuth::ApiKey(k) => req.header("x-goog-api-key", k),
                 VertexAuth::OAuth(mint) => {
-                    let token = mint().map_err(|e| e)?;
+                    let token = mint()?;
                     req.bearer_auth(token)
                 }
             };
@@ -89,12 +89,6 @@ mod reqwest_impl {
             let status = resp.status().as_u16();
             let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
             Ok(VertexAIReply { status, body })
-        }
-
-        /// Streaming path stays on reqwest so `reqwest_streams::JsonArrayStream`
-        /// continues to work. Used by the chat_completions SSE branch.
-        pub fn streaming_client(&self) -> Client {
-            self.client.clone()
         }
 
         pub fn client(&self) -> Client {
@@ -113,10 +107,6 @@ mod transport_impl {
     pub struct VertexAIHttp {
         pub client: transport::http_client::Client,
         pub auth: VertexAuth,
-        /// Streaming chat keeps a separate reqwest client because
-        /// `reqwest_streams::JsonArrayStream` is reqwest-specific.
-        /// Phase 4.2 slice 4/2 will move SSE → transport's `StreamingResponse`.
-        stream_client: reqwest::Client,
     }
 
     impl VertexAIHttp {
@@ -125,11 +115,7 @@ mod transport_impl {
         }
 
         pub fn new_with_client(client: transport::http_client::Client, auth: VertexAuth) -> Self {
-            Self {
-                client,
-                auth,
-                stream_client: reqwest::Client::new(),
-            }
+            Self { client, auth }
         }
 
         pub async fn post<T: serde::Serialize>(
@@ -144,12 +130,11 @@ mod transport_impl {
                 }
                 VertexAuth::ApiKey(_) => None, // header attached below
                 VertexAuth::OAuth(mint) => {
-                    let token = mint().map_err(|e| e)?;
+                    let token = mint()?;
                     Some(("authorization", format!("Bearer {}", token)))
                 }
             };
             let bytes = serde_json::to_vec(body).expect("serialize request body");
-            let mut builder = self.client.post(url);
             // Headers can't be attached by-value on transport's RequestBuilder
             // after a redirect, so build the request through a series of
             // `.header(name, value)` calls — same shape as the reqwest branch.
@@ -176,10 +161,6 @@ mod transport_impl {
             let status = resp.status().as_u16();
             let body = resp.bytes().await;
             Ok(VertexAIReply { status, body })
-        }
-
-        pub fn streaming_client(&self) -> reqwest::Client {
-            self.stream_client.clone()
         }
 
         pub fn client(&self) -> transport::http_client::Client {

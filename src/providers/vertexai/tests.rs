@@ -109,10 +109,10 @@ async fn save_to_cassette(test_name: &str, response: &Value) {
     let mut interactions = Vec::new();
 
     // Load existing interactions if any
-    if let Ok(content) = fs::read_to_string(&cassette_path) {
-        if let Ok(mut existing) = serde_json::from_str::<Vec<Value>>(&content) {
-            interactions.append(&mut existing);
-        }
+    if let Ok(content) = fs::read_to_string(&cassette_path)
+        && let Ok(mut existing) = serde_json::from_str::<Vec<Value>>(&content)
+    {
+        interactions.append(&mut existing);
     }
 
     // Add new interaction
@@ -137,7 +137,7 @@ fn create_test_provider(client: reqwest::Client) -> VertexAIProvider {
     params.insert("location".to_string(), TEST_LOCATION.to_string());
 
     // In non-record mode, use the mock client which doesn't need real credentials
-    if !std::env::var("RECORD_MODE").is_ok() {
+    if std::env::var("RECORD_MODE").is_err() {
         params.insert("use_test_auth".to_string(), "true".to_string());
     } else {
         // Only in record mode, use service account auth
@@ -215,7 +215,7 @@ where
 
 #[tokio::test]
 async fn test_chat_completions() {
-    if !std::env::var("RECORD_MODE").is_ok() {
+    if std::env::var("RECORD_MODE").is_err() {
         debug!("Running chat_completions test in test mode (cassette validation only)");
 
         let cassette_path = PathBuf::from("tests/cassettes/vertexai/chat_completions.json");
@@ -238,13 +238,13 @@ async fn test_chat_completions() {
             "Choices array missing"
         );
 
-        if let Some(choices) = sample_response["choices"].as_array() {
-            if !choices.is_empty() {
-                assert!(
-                    choices[0]["message"]["content"].is_string(),
-                    "Response content missing or not a string"
-                );
-            }
+        if let Some(choices) = sample_response["choices"].as_array()
+            && !choices.is_empty()
+        {
+            assert!(
+                choices[0]["message"]["content"].is_string(),
+                "Response content missing or not a string"
+            );
         }
 
         return;
@@ -330,7 +330,7 @@ async fn test_chat_completions() {
 #[tokio::test]
 async fn test_embeddings() {
     // In non-record mode, let's directly test the cassette content without using the mock server
-    if !std::env::var("RECORD_MODE").is_ok() {
+    if std::env::var("RECORD_MODE").is_err() {
         debug!("Running embeddings test in test mode (cassette validation only)");
 
         // Read and validate the cassette file directly
@@ -359,12 +359,12 @@ async fn test_embeddings() {
             "Embeddings data missing"
         );
 
-        if let Some(data) = sample_response["data"].as_array() {
-            if !data.is_empty() {
-                assert!(data[0]["embedding"].is_array(), "Embedding vector missing");
-                let embedding = data[0]["embedding"].as_array().unwrap();
-                assert!(!embedding.is_empty(), "Embedding vector is empty");
-            }
+        if let Some(data) = sample_response["data"].as_array()
+            && !data.is_empty()
+        {
+            assert!(data[0]["embedding"].is_array(), "Embedding vector missing");
+            let embedding = data[0]["embedding"].as_array().unwrap();
+            assert!(!embedding.is_empty(), "Embedding vector is empty");
         }
 
         assert!(sample_response["model"].is_string(), "Model field missing");
@@ -422,7 +422,7 @@ async fn test_embeddings() {
 #[tokio::test]
 async fn test_chat_completions_with_tools() {
     // In non-record mode, let's directly test the cassette content without using the mock server
-    if !std::env::var("RECORD_MODE").is_ok() {
+    if std::env::var("RECORD_MODE").is_err() {
         debug!("Running chat_completions_with_tools test in test mode (cassette validation only)");
 
         // Read and validate the cassette file directly
@@ -451,28 +451,28 @@ async fn test_chat_completions_with_tools() {
             "Choices array missing"
         );
 
-        if let Some(choices) = sample_response["choices"].as_array() {
-            if !choices.is_empty() {
-                // Make sure we have either content or tool_calls
-                let message = &choices[0]["message"];
-                assert!(
-                    message["tool_calls"].is_array() || message["content"].is_string(),
-                    "Response should have either content or tool_calls"
-                );
+        if let Some(choices) = sample_response["choices"].as_array()
+            && !choices.is_empty()
+        {
+            // Make sure we have either content or tool_calls
+            let message = &choices[0]["message"];
+            assert!(
+                message["tool_calls"].is_array() || message["content"].is_string(),
+                "Response should have either content or tool_calls"
+            );
 
-                // Check tool calls specifically if they exist
-                if let Some(tool_calls) = message["tool_calls"].as_array() {
-                    if !tool_calls.is_empty() {
-                        assert!(
-                            tool_calls[0]["function"]["name"].is_string(),
-                            "Tool call function name missing"
-                        );
-                        assert!(
-                            tool_calls[0]["function"]["arguments"].is_string(),
-                            "Tool call arguments missing"
-                        );
-                    }
-                }
+            // Check tool calls specifically if they exist
+            if let Some(tool_calls) = message["tool_calls"].as_array()
+                && !tool_calls.is_empty()
+            {
+                assert!(
+                    tool_calls[0]["function"]["name"].is_string(),
+                    "Tool call function name missing"
+                );
+                assert!(
+                    tool_calls[0]["function"]["arguments"].is_string(),
+                    "Tool call arguments missing"
+                );
             }
         }
 
@@ -577,17 +577,17 @@ async fn test_chat_completions_with_tools() {
         );
 
         // Check tool calls if they exist
-        if let Some(tool_calls) = &message.tool_calls {
-            if !tool_calls.is_empty() {
-                assert_eq!(
-                    tool_calls[0].function.name, "get_weather",
-                    "Tool call should use the get_weather function"
-                );
+        if let Some(tool_calls) = &message.tool_calls
+            && !tool_calls.is_empty()
+        {
+            assert_eq!(
+                tool_calls[0].function.name, "get_weather",
+                "Tool call should use the get_weather function"
+            );
 
-                // Parse arguments to check location
-                if let Ok(args) = serde_json::from_str::<Value>(&tool_calls[0].function.arguments) {
-                    assert!(args["location"].is_string(), "Location should be a string");
-                }
+            // Parse arguments to check location
+            if let Ok(args) = serde_json::from_str::<Value>(&tool_calls[0].function.arguments) {
+                assert!(args["location"].is_string(), "Location should be a string");
             }
         }
     }

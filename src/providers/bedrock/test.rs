@@ -42,7 +42,7 @@ fn get_test_provider_config(
 
     params.insert(
         "test_response_handler".to_string(),
-        format!("{}", test_response_handler).to_string(),
+        test_response_handler.to_string(),
     );
 
     crate::config::models::Provider {

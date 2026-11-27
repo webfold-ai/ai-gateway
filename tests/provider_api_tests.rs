@@ -606,6 +606,9 @@ async fn test_update_provider_success() {
                 .expect("Failed to deserialize VertexAI config from DB");
             ProviderConfig::VertexAI(config)
         }
+        // A decider arm takes no provider config: it is distilled from its witnesses, so the
+        // management API refuses it. This helper only ever builds the configurable types.
+        ProviderType::Decider => unreachable!("a decider arm has no provider config"),
     };
     assert_eq!(db_config, updated_config);
 }
@@ -865,7 +868,7 @@ async fn test_create_anthropic_provider_success() {
 
     assert_eq!(provider_response.name, request_payload.name);
     assert_eq!(provider_response.provider_type, ProviderType::Anthropic);
-    assert_eq!(provider_response.enabled, true);
+    assert!(provider_response.enabled);
 
     // Verify the configuration was stored correctly
     if let ProviderConfig::Anthropic(config) = provider_response.config {

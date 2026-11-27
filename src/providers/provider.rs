@@ -33,6 +33,11 @@ pub trait Provider: Send + Sync {
         payload: EmbeddingsRequest,
         model_config: &ModelConfig,
     ) -> Result<EmbeddingsResponse, StatusCode>;
+
+    /// Witness count and holdout accuracy for trained decision arms (`DeciderProvider::trained`).
+    fn training_status(&self) -> Option<(usize, Option<f64>)> {
+        None
+    }
 }
 
 /// Maps provider type enum to standardized vendor names for OTEL reporting

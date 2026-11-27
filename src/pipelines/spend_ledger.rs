@@ -201,6 +201,16 @@ pub async fn spend_ledger_middleware(
     Response::from_parts(parts, Body::from(bytes))
 }
 
+fn void_pending(ledger: &SpendLedger) {
+    let mut guard = ledger
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (next_state, _decision) = quota::decide(guard.quota, Op::VoidSpend, 0);
+    guard.quota = next_state;
+    guard.requests_voided += 1;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,14 +225,4 @@ mod tests {
         assert_eq!(ledger.amount_for_tokens(18), "0.001800");
         assert_eq!(ledger.amount_for_tokens(1_000), "0.100000");
     }
-}
-
-fn void_pending(ledger: &SpendLedger) {
-    let mut guard = ledger
-        .state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (next_state, _decision) = quota::decide(guard.quota, Op::VoidSpend, 0);
-    guard.quota = next_state;
-    guard.requests_voided += 1;
 }

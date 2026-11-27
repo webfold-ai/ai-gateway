@@ -3,6 +3,10 @@
 //! process on localhost -- if a target is unreachable it is reported as
 //! UNREACHABLE, never silently skipped or filled with a guess.
 
+// Each bench binary (`ttft`, `cache_hit`, `fault_injection`) includes this module via
+// `#[path = "common.rs"] mod common;` and uses a distinct subset of its helpers.
+#![allow(dead_code)]
+
 use std::io::Read;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -137,10 +141,10 @@ pub fn find_numeric_field(value: &serde_json::Value, needle: &str) -> Option<f64
     match value {
         serde_json::Value::Object(map) => {
             for (k, v) in map {
-                if k.to_lowercase().contains(needle) {
-                    if let Some(n) = v.as_f64() {
-                        return Some(n);
-                    }
+                if k.to_lowercase().contains(needle)
+                    && let Some(n) = v.as_f64()
+                {
+                    return Some(n);
                 }
             }
             for (_, v) in map {

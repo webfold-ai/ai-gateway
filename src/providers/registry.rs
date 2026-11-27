@@ -36,6 +36,21 @@ impl ProviderRegistry {
         self.providers.get(name).cloned()
     }
 
+    /// Publish training telemetry from any configured decider providers into `app_metrics`
+    /// so `/metrics` exposes witness count, trained status, and holdout accuracy.
+    pub fn record_decider_metrics(&self, app_metrics: &Arc<biota_metrics::Registry>) {
+        for (key, provider) in &self.providers {
+            if let Some((witnesses, holdout)) = provider.training_status() {
+                crate::pipelines::app_metrics::record_decider_trained(
+                    app_metrics,
+                    key,
+                    witnesses,
+                    holdout,
+                );
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn from_mock(key: String, provider: Arc<dyn Provider>) -> Self {
         let mut providers = HashMap::new();

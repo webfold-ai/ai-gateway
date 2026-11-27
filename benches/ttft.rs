@@ -57,7 +57,7 @@ fn run_guidellm(target: &Target) -> ToolResult {
     match read_json_file(&out_path) {
         Ok(json) => ToolResult {
             tool: "guidellm",
-            ttft_ms: find_numeric_field(&json, "ttft").map(|us_or_ms| us_or_ms),
+            ttft_ms: find_numeric_field(&json, "ttft"),
             itl_ms: find_numeric_field(&json, "itl"),
             raw_path: out_path,
             error: None,

@@ -393,7 +393,6 @@ impl BedrockModelImplementation for AnthropicImplementation {
 #[cfg(test)]
 mod transform_model_identifier_tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn provider(params: &[(&str, &str)]) -> BedrockProvider {
         BedrockProvider {

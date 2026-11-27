@@ -292,6 +292,10 @@ impl Provider for DeciderProvider {
     ) -> Result<EmbeddingsResponse, StatusCode> {
         Err(StatusCode::NOT_IMPLEMENTED)
     }
+
+    fn training_status(&self) -> Option<(usize, Option<f64>)> {
+        Some(self.trained())
+    }
 }
 
 impl DeciderProvider {
@@ -299,5 +303,38 @@ impl DeciderProvider {
     /// operator: a decider with no holdout number is a decider nobody has checked.
     pub fn trained(&self) -> (usize, Option<f64>) {
         (self.witnesses, self.holdout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::AppState;
+    use crate::types::{GatewayConfig, Provider, ProviderType};
+    use std::collections::HashMap;
+
+    #[test]
+    fn app_state_publishes_decider_trained_metrics() {
+        let config = GatewayConfig {
+            api_keys: vec![],
+            general: None,
+            providers: vec![Provider {
+                key: "decider-arm".to_string(),
+                r#type: ProviderType::Decider,
+                api_key: String::new(),
+                params: HashMap::new(),
+            }],
+            models: vec![],
+            pipelines: vec![],
+        };
+        let state = AppState::new(config).expect("app state");
+        let rendered = state.app_metrics.render();
+        assert!(
+            rendered.contains("ptyktos_decider_witnesses{provider=\"decider-arm\"} "),
+            "expected witnesses gauge in /metrics registry; got:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("ptyktos_decider_trained{provider=\"decider-arm\"} "),
+            "expected trained gauge in /metrics registry; got:\n{rendered}"
+        );
     }
 }
