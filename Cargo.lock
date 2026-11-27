@@ -3234,7 +3234,7 @@ dependencies = [
 [[package]]
 name = "headroom-core"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/ptyktos-coding-agent?rev=a9810524ace11dd3ff4e48d0fcf6c63e74c9c915#a9810524ace11dd3ff4e48d0fcf6c63e74c9c915"
+source = "git+https://github.com/webfold-ai/peregrine-agent?rev=a9810524ace11dd3ff4e48d0fcf6c63e74c9c915#a9810524ace11dd3ff4e48d0fcf6c63e74c9c915"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -3568,7 +3568,7 @@ dependencies = [
  "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d)",
  "reqwest 0.12.28",
  "reqwest-streams",
- "sangsec 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?rev=8311a50766eb397042cd0bde9c157182f7738b5a)",
+ "sangsec 0.1.0 (git+https://github.com/webfold-ai/talon?rev=8311a50766eb397042cd0bde9c157182f7738b5a)",
  "sentryfold",
  "serde",
  "serde_json",
@@ -7425,7 +7425,7 @@ dependencies = [
 [[package]]
 name = "sangsec"
 version = "0.1.0"
-source = "git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?rev=8311a50766eb397042cd0bde9c157182f7738b5a#8311a50766eb397042cd0bde9c157182f7738b5a"
+source = "git+https://github.com/webfold-ai/talon?rev=8311a50766eb397042cd0bde9c157182f7738b5a#8311a50766eb397042cd0bde9c157182f7738b5a"
 dependencies = [
  "anyhow",
  "bytes 1.12.1",
@@ -7767,7 +7767,7 @@ dependencies = [
 [[package]]
 name = "servelet-core"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
+source = "git+https://github.com/webfold-ai/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
 dependencies = [
  "wirefold 0.1.0 (git+https://github.com/webfold-ai/wirefold?rev=28d875794d4541eb952d23984be411348dc3f1c0)",
 ]
@@ -7775,7 +7775,7 @@ dependencies = [
 [[package]]
 name = "servelet-router"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
+source = "git+https://github.com/webfold-ai/servelet?rev=9cf4512e0290c56656b1a633c31b3ec1814832c5#9cf4512e0290c56656b1a633c31b3ec1814832c5"
 dependencies = [
  "servelet-core",
  "tokio",
@@ -8947,17 +8947,17 @@ source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98b
 [[package]]
 name = "telos-client"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
+source = "git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
 dependencies = [
  "memoryfold",
- "telos-policy 0.1.0 (git+https://github.com/Ptyktos/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7)",
+ "telos-policy 0.1.0 (git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7)",
  "telos-receipt",
 ]
 
 [[package]]
 name = "telos-policy"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
+source = "git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
 dependencies = [
  "cedar-policy",
  "rust_decimal",
@@ -8983,7 +8983,7 @@ dependencies = [
 [[package]]
 name = "telos-receipt"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
+source = "git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
 dependencies = [
  "hex",
  "memoryfold",
