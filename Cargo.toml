@@ -95,11 +95,10 @@ wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "28d875794d45
 # source keeps one guardfold in the graph; Cargo.lock pins it (>= 28a6048: wirefold consult, configurable deadline).
 guardfold = { git = "https://github.com/Ptyktos/guardfold", features = ["verdict-consult"] }
 
-# HOLDOUTS on the old org URL (guardfold, relayfold, transport, conduit, biota, sentryfold): each is either named UNPINNED
+# HOLDOUTS on the old org URL (guardfold, relayfold, transport, conduit, biota): each is either named UNPINNED
 # by another crate in this graph (modelfold, relayfold, conduit at the revisions the lock carries), so one source keeps
 # one copy and a lone URL change here splits it into two incompatible copies (measured: guardfold x2, transport x2,
-# relayfold re-resolved to a newer commit), or has no home in webfold-ai (biota; sentryfold moved to terredactal with an
-# incompatible API). They move together with their dependents, not one at a time.
+# relayfold re-resolved to a newer commit), or has no home in webfold-ai (biota). They move together with their dependents, not one at a time.
 # Ptyktos/relayfold: upstream selection, load balancing and health for the provider pool (RFC 0023 section 3.1).
 relayfold = { git = "https://github.com/Ptyktos/relayfold", rev = "afed0355a5b51777b085473a29720d35ecdf671d", package = "relayfold" }
 # webfold-ai/talon (package `sangsec`, formerly Ptyktos/sangsec): the platform-native rule form (SecRule), used by the supplemental prompt-injection signal.
@@ -113,15 +112,11 @@ local-ip-address = "0.6"
 # Ptyktos/biota `biota-metrics`: counters, gauges and histograms with labels, rendered as Prometheus text
 # exposition. Replaces `the ops stack::runtime::metrics::Registry`. Pin to a rev once Ptyktos/biota#7 is merged.
 biota-metrics = { git = "https://github.com/Ptyktos/biota", branch = "main", package = "biota-metrics" }
-# Prompt-injection detection (local rules) + PII detection (a real HTTP consult with pii-svc,
-# `pii-consult` feature) over the incoming chat text — a real gap this workspace had none of
-# (Switchyard/verdict-consult pick a model TIER, they never inspect the request's own content for
-# attack patterns or real PII). See sentryfold's own module doc for exactly why `verdict::Engine`
-# was NOT used for the decision layer (it's a trained-classifier abstraction, wrong fit for
-# deterministic rule matching) and why PII detection is an HTTP consult, not a Cargo dependency on
-# pii-svc/pii-core directly (that repo's pii-core hard-depends on a sibling `tregex` crate via a
-# local relative path that only resolves inside one specific checkout layout).
-sentryfold = { git = "https://github.com/Ptyktos/sentryfold.git", rev = "31ef47d19d39846b69a0e820e3ab221657cfdbbf", features = ["pii-consult"] }
+# Prompt-injection detection (local rules) and, when asked for, PII and secret detection over the incoming chat
+# text. From webfold-ai/terredactal (the project formerly named sentryfold); PII runs in-process through `pii-core`'s
+# deterministic passes, with no HTTP consult. Switchyard/verdict-consult pick a model TIER; they never inspect the
+# request's own content. See sentryfold's own module doc for why `verdict::Engine` is not the decision layer.
+sentryfold = { git = "https://github.com/webfold-ai/terredactal", rev = "b9ec6403f0b2a8a18a170f82af8bee12bfb35b55", package = "sentryfold" }
 
 # Headroom's compression core. It is NOT on crates.io under this name (`aphrodite-headroom-core` is a different
 # publication). The source is the upstream project (headroomlabs-ai/headroom) as vendored into the former
