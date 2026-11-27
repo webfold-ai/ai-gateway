@@ -74,20 +74,20 @@ fn admit(state: &AppState, req: &Request) -> Admission {
     let Some(raw_key) = bearer_from_headers(req) else {
         return Admission::Refused(StatusCode::UNAUTHORIZED);
     };
-    if let Some(expected) = state.platform_token.as_deref() {
-        if ct_eq_hex(expected, &raw_key) {
-            // The trusted platform proxy presents its private bearer WITH a verified tenant
-            // header. Without a valid tenant, the credential is not usable.
-            return match tenant_header(req) {
-                Some(tenant) if crate::auth::valid_platform_tenant(&tenant) => {
-                    Admission::Admitted(Some(crate::auth::Credential {
-                        tenant_id: tenant,
-                        allowed_models: None,
-                    }))
-                }
-                _ => Admission::Refused(StatusCode::UNAUTHORIZED),
-            };
-        }
+    if let Some(expected) = state.platform_token.as_deref()
+        && ct_eq_hex(expected, &raw_key)
+    {
+        // The trusted platform proxy presents its private bearer WITH a verified tenant
+        // header. Without a valid tenant, the credential is not usable.
+        return match tenant_header(req) {
+            Some(tenant) if crate::auth::valid_platform_tenant(&tenant) => {
+                Admission::Admitted(Some(crate::auth::Credential {
+                    tenant_id: tenant,
+                    allowed_models: None,
+                }))
+            }
+            _ => Admission::Refused(StatusCode::UNAUTHORIZED),
+        };
     }
     // Any other credential is an API key from the table: the SAME resolution the axum gate
     // does (one HMAC plus one lookup), so the two stacks cannot drift on what a valid key is.
@@ -182,7 +182,7 @@ fn metrics_layer(
                     .app_metrics
                     .histogram_with(
                         "gateway_http_request_duration_seconds",
-                        &[
+                        [
                             0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
                         ],
                         &[("method", method.as_str()), ("path", path.as_str())],

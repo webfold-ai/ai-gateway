@@ -20,10 +20,10 @@ async fn save_to_cassette(test_name: &str, response: &Value) {
 
     let mut interactions = Vec::new();
 
-    if let Ok(content) = fs::read_to_string(&cassette_path) {
-        if let Ok(mut existing) = serde_json::from_str::<Vec<Value>>(&content) {
-            interactions.append(&mut existing);
-        }
+    if let Ok(content) = fs::read_to_string(&cassette_path)
+        && let Ok(mut existing) = serde_json::from_str::<Vec<Value>>(&content)
+    {
+        interactions.append(&mut existing);
     }
 
     interactions.push(response.clone());

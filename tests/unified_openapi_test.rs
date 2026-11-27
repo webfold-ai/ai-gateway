@@ -151,10 +151,4 @@ async fn test_router_creation_no_conflicts() {
 
     // This should not panic due to route conflicts
     let _router = hub_lib::routes::create_router(app_state);
-
-    // If we get here, the router was created successfully without conflicts
-    assert!(
-        true,
-        "Router created successfully with unified OpenAPI routes"
-    );
 }

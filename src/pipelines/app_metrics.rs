@@ -34,6 +34,15 @@ const PROVIDER_REQUESTS_METRIC: &str = "ptyktos_provider_requests_total";
 /// Metric name for per-provider error count. Counter.
 const PROVIDER_ERRORS_METRIC: &str = "ptyktos_provider_errors_total";
 
+/// Metric name for a decider arm's witness count from `DeciderProvider::trained()`. Gauge.
+const DECIDER_WITNESSES_METRIC: &str = "ptyktos_decider_witnesses";
+
+/// Metric name for whether a decider arm has holdout accuracy (`1` if trained, `0` if not). Gauge.
+const DECIDER_TRAINED_METRIC: &str = "ptyktos_decider_trained";
+
+/// Metric name for a decider arm's holdout accuracy (`0.0..=1.0`), when trained. Gauge.
+const DECIDER_HOLDOUT_ACCURACY_METRIC: &str = "ptyktos_decider_holdout_accuracy";
+
 /// Record one successful upstream call's latency. The histogram is registered
 /// lazily on first call per provider_key so the metric shows up in `/metrics` the moment
 /// the first request lands.
@@ -66,6 +75,29 @@ pub fn record_provider_outcome(
     match result {
         Ok(()) => record_provider_latency(registry, provider_key, elapsed),
         Err(()) => record_provider_error(registry, provider_key),
+    }
+}
+
+/// Record a decider arm's training state (`DeciderProvider::trained()`) into the
+/// shared `biota_metrics::Registry` so `/metrics` exposes witness count, trained
+/// status, and holdout accuracy per `provider` label.
+pub fn record_decider_trained(
+    registry: &Arc<Registry>,
+    provider_key: &str,
+    witnesses: usize,
+    holdout: Option<f64>,
+) {
+    let labels = [("provider", provider_key)];
+    registry
+        .gauge_with(DECIDER_WITNESSES_METRIC, &labels)
+        .set(witnesses as f64);
+    registry
+        .gauge_with(DECIDER_TRAINED_METRIC, &labels)
+        .set(if holdout.is_some() { 1.0 } else { 0.0 });
+    if let Some(accuracy) = holdout {
+        registry
+            .gauge_with(DECIDER_HOLDOUT_ACCURACY_METRIC, &labels)
+            .set(accuracy);
     }
 }
 
@@ -118,5 +150,25 @@ mod tests {
             rendered.contains("ptyktos_provider_request_duration_seconds_bucket{provider=\"openai-n\",le=\"0.25\"} 1"),
             "the 0.25 bucket is inclusive, so it holds the 0.25s observation; got:\n{rendered}"
         );
+    }
+
+    #[test]
+    fn record_decider_trained_writes_witnesses_trained_and_holdout_when_present() {
+        let registry = Arc::new(Registry::new());
+        record_decider_trained(&registry, "decider-a", 42, Some(0.95));
+        let rendered = registry.render();
+        assert!(rendered.contains("ptyktos_decider_witnesses{provider=\"decider-a\"} 42"));
+        assert!(rendered.contains("ptyktos_decider_trained{provider=\"decider-a\"} 1"));
+        assert!(rendered.contains("ptyktos_decider_holdout_accuracy{provider=\"decider-a\"} 0.95"));
+    }
+
+    #[test]
+    fn record_decider_trained_omits_holdout_when_untrained() {
+        let registry = Arc::new(Registry::new());
+        record_decider_trained(&registry, "decider-b", 0, None);
+        let rendered = registry.render();
+        assert!(rendered.contains("ptyktos_decider_witnesses{provider=\"decider-b\"} 0"));
+        assert!(rendered.contains("ptyktos_decider_trained{provider=\"decider-b\"} 0"));
+        assert!(!rendered.contains("ptyktos_decider_holdout_accuracy"));
     }
 }

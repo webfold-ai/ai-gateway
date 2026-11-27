@@ -55,7 +55,7 @@ fn proposal_for(config: &TelosGateConfig) -> Result<TelosActionProposal, String>
         capability: TelosCapability {
             name: "ai_gateway.completion".to_string(),
             side_effects: vec!["external_api_call".to_string(), "spend".to_string()],
-            max_unit_cost: ceiling.clone(),
+            max_unit_cost: ceiling,
         },
         purpose: config.purpose.clone(),
         estimated_cost_worst_case: ceiling,

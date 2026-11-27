@@ -469,4 +469,14 @@ mod tests {
         assert_eq!(s2.pending, 0);
         assert_eq!(d, Decision::Admit);
     }
+
+    #[test]
+    fn observed_rate_limit_and_error_classify_as_deny_no_state_change() {
+        let s = State::new(50, 100, 1);
+        for kind in [AttemptKind::RateLimit, AttemptKind::Error] {
+            let (s2, d) = decide_for_classification(s, kind, 30);
+            assert_eq!(s2, s);
+            assert_eq!(d, Decision::Deny { overage: 0 });
+        }
+    }
 }

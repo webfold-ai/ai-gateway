@@ -127,6 +127,9 @@ async fn create_test_provider(
             credentials_path: Some(format!("/path/to/vertexai_creds_{}.json", key_suffix)),
             api_key: None,
         }),
+        // A decider arm takes no provider config: it is distilled from its witnesses, so the
+        // management API refuses it. This helper only ever builds the configurable types.
+        ProviderType::Decider => unreachable!("a decider arm has no provider config"),
     };
 
     let request_payload = json!({

@@ -527,7 +527,7 @@ impl Provider for VertexAIProvider {
             if is_test_mode && response_text.trim().starts_with('[') {
                 debug!("Test mode detected array response for embeddings, extracting first item");
                 let array: Vec<serde_json::Value> =
-                    serde_json::from_str(&response_text).map_err(|e| {
+                    serde_json::from_str(response_text).map_err(|e| {
                         error!("Failed to parse test response as array: {}", e);
                         StatusCode::INTERNAL_SERVER_ERROR
                     })?;
@@ -565,7 +565,7 @@ impl Provider for VertexAIProvider {
 
             // Normal processing for regular API responses
             let gemini_response: serde_json::Value =
-                serde_json::from_str(&response_text).map_err(|e| {
+                serde_json::from_str(response_text).map_err(|e| {
                     error!("Failed to parse response as JSON: {}", e);
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?;

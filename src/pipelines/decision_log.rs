@@ -13,7 +13,7 @@
 //! Off unless `IOTADB_RESP_ADDR` is set. Fail-open: an unreachable iotaDB is logged and the request
 //! is served anyway; the caller sees no sequence number (`x-gateway-decision-seq` is absent).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 

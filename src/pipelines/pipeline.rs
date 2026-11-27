@@ -36,7 +36,6 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use biota_metrics::Registry;
 use conduit::hooks::{HookBus, HookSink};
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
@@ -696,10 +695,10 @@ fn inject_route_headers(
     why: &str,
     decision_seq: Option<i64>,
 ) {
-    if let Some(seq) = decision_seq {
-        if let Ok(v) = axum::http::HeaderValue::from_str(&seq.to_string()) {
-            resp.headers_mut().insert("x-gateway-decision-seq", v);
-        }
+    if let Some(seq) = decision_seq
+        && let Ok(v) = axum::http::HeaderValue::from_str(&seq.to_string())
+    {
+        resp.headers_mut().insert("x-gateway-decision-seq", v);
     }
     if let Ok(v) = axum::http::HeaderValue::from_str(why) {
         resp.headers_mut().insert("x-gateway-route-why", v);
@@ -759,28 +758,27 @@ pub async fn embeddings(
         &payload.model,
         LoadBalance::RoundRobin,
         &payload.model,
-    ) {
-        if model_keys.iter().any(|k| k == &model.name) {
-            // Set vendor now that we know which model/provider we're using
-            tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
+    ) && model_keys.iter().any(|k| k == &model.name)
+    {
+        // Set vendor now that we know which model/provider we're using
+        tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
 
-            let start = std::time::Instant::now();
-            let response = model.embeddings(payload.clone()).await.inspect_err(|e| {
-                eprintln!("Embeddings error for model {}: {e:?}", model.name);
-            })?;
-            // Phase 2.5 (RFC 0023): Ptyktos/the ops stack metrics. The histogram is
-            // pre-registered so the first observation creates the buckets; subsequent
-            // observations fuse into the same histogram.
-            crate::pipelines::app_metrics::record_provider_latency(
-                &model_registry.app_metrics,
-                &model.name,
-                start.elapsed(),
-            );
-            tracer.log_success(&response);
-            let mut resp = Json(response).into_response();
-            inject_provider_header(&mut resp, &model.provider.r#type());
-            return Ok(resp);
-        }
+        let start = std::time::Instant::now();
+        let response = model.embeddings(payload.clone()).await.inspect_err(|e| {
+            eprintln!("Embeddings error for model {}: {e:?}", model.name);
+        })?;
+        // Phase 2.5 (RFC 0023): Ptyktos/the ops stack metrics. The histogram is
+        // pre-registered so the first observation creates the buckets; subsequent
+        // observations fuse into the same histogram.
+        crate::pipelines::app_metrics::record_provider_latency(
+            &model_registry.app_metrics,
+            &model.name,
+            start.elapsed(),
+        );
+        tracer.log_success(&response);
+        let mut resp = Json(response).into_response();
+        inject_provider_header(&mut resp, &model.provider.r#type());
+        return Ok(resp);
     }
 
     tracer.log_error("No matching model found".to_string());
@@ -854,56 +852,11 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
+    use biota_metrics::Registry;
     use serde_json;
     use std::collections::HashMap;
     use std::sync::Arc;
     use tower::ServiceExt;
-
-    #[derive(Clone)]
-    struct MockProvider {
-        key: String,
-    }
-
-    #[async_trait]
-    impl Provider for MockProvider {
-        fn new(config: &ProviderConfig) -> Self {
-            Self {
-                key: config.key.clone(),
-            }
-        }
-
-        fn key(&self) -> String {
-            self.key.clone()
-        }
-
-        fn r#type(&self) -> ProviderType {
-            ProviderType::OpenAI // Using OpenAI as default for mock
-        }
-
-        async fn chat_completions(
-            &self,
-            _payload: crate::models::chat::ChatCompletionRequest,
-            _model_config: &ModelConfig,
-        ) -> Result<crate::models::chat::ChatCompletionResponse, StatusCode> {
-            Err(StatusCode::NOT_IMPLEMENTED)
-        }
-
-        async fn completions(
-            &self,
-            _payload: crate::models::completion::CompletionRequest,
-            _model_config: &ModelConfig,
-        ) -> Result<crate::models::completion::CompletionResponse, StatusCode> {
-            Err(StatusCode::NOT_IMPLEMENTED)
-        }
-
-        async fn embeddings(
-            &self,
-            _payload: crate::models::embeddings::EmbeddingsRequest,
-            _model_config: &ModelConfig,
-        ) -> Result<crate::models::embeddings::EmbeddingsResponse, StatusCode> {
-            Err(StatusCode::NOT_IMPLEMENTED)
-        }
-    }
 
     // Helper function to create mock provider and registry
     fn create_test_provider_registry() -> Arc<ProviderRegistry> {

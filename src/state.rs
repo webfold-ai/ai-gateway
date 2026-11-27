@@ -39,6 +39,7 @@ impl InnerAppState {
     fn new(initial_config: GatewayConfig, app_metrics: Arc<Registry>) -> Result<Self> {
         let config_hash = calculate_config_hash(&initial_config);
         let provider_registry_arc = Arc::new(ProviderRegistry::new(&initial_config.providers)?);
+        provider_registry_arc.record_decider_metrics(&app_metrics);
         let model_registry_arc = Arc::new(ModelRegistry::new(
             &initial_config.models,
             provider_registry_arc.clone(),
@@ -189,6 +190,7 @@ impl AppState {
         }
 
         let new_provider_registry = Arc::new(ProviderRegistry::new(&new_config.providers)?);
+        new_provider_registry.record_decider_metrics(&self.app_metrics);
         // The same `Arc<Registry>` is passed in: metric history persists across config
         // reloads, so a counter incremented before a reload is still visible after.
         let new_model_registry = Arc::new(ModelRegistry::new(

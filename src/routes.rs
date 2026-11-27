@@ -5,7 +5,6 @@ use axum::{
     response::Response, routing::get, routing::post,
 };
 use axum_prometheus::PrometheusMetricLayerBuilder;
-use biota_metrics::Registry;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
