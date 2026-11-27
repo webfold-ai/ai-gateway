@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::config::models::Provider as ProviderConfig;
 use crate::providers::{
     anthropic::AnthropicProvider, azure::AzureProvider, bedrock::BedrockProvider,
-    openai::OpenAIProvider, provider::Provider, vertexai::VertexAIProvider,
+    decider::DeciderProvider, openai::OpenAIProvider, provider::Provider, vertexai::VertexAIProvider,
 };
 use crate::types::ProviderType;
 
@@ -24,6 +24,7 @@ impl ProviderRegistry {
                 ProviderType::Azure => Arc::new(AzureProvider::new(config)),
                 ProviderType::Bedrock => Arc::new(BedrockProvider::new(config)),
                 ProviderType::VertexAI => Arc::new(VertexAIProvider::new(config)),
+                ProviderType::Decider => Arc::new(DeciderProvider::new(config)),
             };
             providers.insert(config.key.clone(), provider);
         }
