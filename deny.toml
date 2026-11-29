@@ -51,10 +51,14 @@ allow = [
     "CC0-1.0",
     "OpenSSL",
     "Unlicense",
-    "FSL-1.1-ALv2", # Functional Source License — Ptyktos substrate (memoryfold,
-                    # modelfold, etc.) is FSL-1.1-Apache-2.0. After 2 years
-                    # each FSL release converts to Apache-2.0; safe to ship
-                    # Ptyktos substrate as binaries while still under FSL.
+    "FSL-1.1-ALv2", # Functional Source License: allowed for any crate that still declares it.
+                    # At the revisions pinned in Cargo.lock, none of the webfold-ai git
+                    # dependencies whose manifests could be read declares it: they declare
+                    # Apache-2.0, MIT or MIT OR Apache-2.0 (modelfold, guardfold, autofold,
+                    # apeiron, wirefold, terredactal and servelet: Apache-2.0). Several pins
+                    # (agent-loop, biota, sangdb, tim, hashtrinity, apeiron a2b5093 and the
+                    # non-GitHub sources) could not be read, so their licences are unverified.
+                    # Remove this entry once `cargo deny check licenses` passes without it.
 ]
 confidence-threshold = 0.93
 
