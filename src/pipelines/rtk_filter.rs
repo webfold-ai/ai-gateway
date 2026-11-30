@@ -605,7 +605,7 @@ fn filter_last_message(payload: &mut ChatCompletionRequest, config: &RtkFilterCo
     }
 }
 
-/// Axum middleware: same body-rewrite shape as `headroom_compress`'s middleware — parses the
+/// Axum middleware: body-rewrite middleware — parses the
 /// body as a chat completion request, filters the last message's text in place, re-serializes.
 /// A body that doesn't parse as a chat request passes through with its original bytes.
 pub async fn rtk_filter_middleware(

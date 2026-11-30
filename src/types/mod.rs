@@ -187,13 +187,6 @@ pub enum PluginConfig {
     ToolFederation {
         servers: Vec<ToolServerConfig>,
     },
-    /// Compress the last message's content via `headroom-core` before the request reaches the
-    /// model — real Cargo dependency, not a port (see `Cargo.toml`). Applied router-wide, same
-    /// as `TelosGate`.
-    HeadroomCompress {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        token_budget: Option<usize>,
-    },
     /// Strip comments/boilerplate from the last message's text via `rtk`'s ported filter
     /// engine (github.com/rtk-ai/rtk) — `level` is `"none"|"minimal"|"aggressive"`, `language`
     /// is a file-extension-shaped hint (`"rs"`, `"py"`, `"json"`, …) since no filename exists
