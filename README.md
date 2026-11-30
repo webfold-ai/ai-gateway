@@ -1,5 +1,7 @@
 # ai-gateway
 
+![ai-gateway](assets/social-card.png)
+
 An LLM gateway written in Rust. It accepts OpenAI-style requests, sends them to the model provider you configure, and records OpenTelemetry traces for each request.
 
 ## Status
