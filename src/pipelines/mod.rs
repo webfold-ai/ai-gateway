@@ -11,7 +11,6 @@ mod otel;
 // pub mod auto;
 pub mod app_metrics;
 pub mod decision_log;
-pub mod headroom_compress;
 pub mod per_tenant_quota;
 pub mod pipeline;
 pub mod quota;

@@ -4,9 +4,6 @@ use crate::models::completion::CompletionRequest;
 use crate::models::content::ChatMessageContent;
 use crate::models::embeddings::EmbeddingsRequest;
 use crate::models::streaming::ChatCompletionChunk;
-use crate::pipelines::headroom_compress::{
-    HeadroomCompressConfig, build_pipeline, headroom_compress_middleware,
-};
 use crate::pipelines::otel::OtelTracer;
 use crate::pipelines::rtk_filter::{FilterLevel, Language, RtkFilterConfig, rtk_filter_middleware};
 use crate::pipelines::spend_ledger::{
@@ -153,7 +150,12 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                 PipelineType::Completion | PipelineType::Embeddings => router,
             },
             PluginConfig::TelosGate { .. } => router, // applied as router-wide middleware below
-            PluginConfig::HeadroomCompress { .. } => router, // applied as router-wide middleware below
+            PluginConfig::HeadroomCompress { .. } => {
+                tracing::warn!(
+                    "plugin headroom-compress is removed and ignored; delete it from the pipeline configuration"
+                );
+                router
+            }
             PluginConfig::RtkFilter { .. } => router, // applied as router-wide middleware below
             PluginConfig::SpendLedger { .. } => router, // route + middleware applied below
             // `tool_routes` is state-complete (`Router<()>`, its own `ToolsState` already
@@ -232,25 +234,6 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
         }
     }
 
-    if let Some(PluginConfig::HeadroomCompress { token_budget }) = pipeline
-        .plugins
-        .iter()
-        .find(|plugin| matches!(plugin, PluginConfig::HeadroomCompress { .. }))
-        .cloned()
-    {
-        let pipeline_engine = Arc::new(build_pipeline());
-        let config = Arc::new(HeadroomCompressConfig { token_budget });
-        // Outermost layer (added last): compression runs before the telos gate, so whatever
-        // cost estimate a later revision derives from body size sees the compressed size.
-        router = router.layer(axum::middleware::from_fn(
-            move |request: axum::extract::Request, next: axum::middleware::Next| {
-                let pipeline_engine = pipeline_engine.clone();
-                let config = config.clone();
-                headroom_compress_middleware(pipeline_engine, config, request, next)
-            },
-        ));
-    }
-
     if let Some(PluginConfig::RtkFilter { level, language }) = pipeline
         .plugins
         .iter()
@@ -263,9 +246,8 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
             .map(Language::from_extension)
             .unwrap_or(Language::Unknown);
         let config = Arc::new(RtkFilterConfig { level, language });
-        // Outermost of all three (added last): comment/boilerplate stripping is the cheapest,
-        // most mechanical pass, so it runs first — headroom's heavier pipeline and telos's
-        // gate then see the already-shrunk content.
+        // Outermost (added last): comment/boilerplate stripping is the cheapest,
+        // most mechanical pass, so it runs first — telos's gate then sees the already-shrunk content.
         router = router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let config = config.clone();
