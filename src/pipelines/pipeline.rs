@@ -150,6 +150,12 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                 PipelineType::Completion | PipelineType::Embeddings => router,
             },
             PluginConfig::TelosGate { .. } => router, // applied as router-wide middleware below
+            PluginConfig::HeadroomCompress { .. } => {
+                tracing::warn!(
+                    "plugin headroom-compress is removed and ignored; delete it from the pipeline configuration"
+                );
+                router
+            }
             PluginConfig::RtkFilter { .. } => router, // applied as router-wide middleware below
             PluginConfig::SpendLedger { .. } => router, // route + middleware applied below
             // `tool_routes` is state-complete (`Router<()>`, its own `ToolsState` already

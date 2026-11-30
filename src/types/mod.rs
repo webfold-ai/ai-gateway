@@ -187,6 +187,13 @@ pub enum PluginConfig {
     ToolFederation {
         servers: Vec<ToolServerConfig>,
     },
+    /// REMOVED. Context compression is not a gateway pipeline. The variant exists only so a configuration that still lists
+    /// `headroom-compress` keeps parsing; it does nothing and logs a warning when the pipeline is built. Delete it from
+    /// the configuration; this variant goes away in a later release.
+    HeadroomCompress {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_budget: Option<usize>,
+    },
     /// Strip comments/boilerplate from the last message's text via `rtk`'s ported filter
     /// engine (github.com/rtk-ai/rtk) — `level` is `"none"|"minimal"|"aggressive"`, `language`
     /// is a file-extension-shaped hint (`"rs"`, `"py"`, `"json"`, …) since no filename exists
@@ -261,4 +268,17 @@ pub struct GatewayConfig {
     /// and pastes only the hex). The raw key is never persisted anywhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub api_keys: Vec<crate::auth::ApiKeyEntry>,
+}
+
+#[cfg(test)]
+mod legacy_plugin_tests {
+    use super::PluginConfig;
+
+    #[test]
+    fn a_config_that_still_lists_headroom_compress_keeps_parsing() {
+        let p: PluginConfig = serde_json::from_str(r#"{"type":"headroom-compress","token_budget":4000}"#)
+            .or_else(|_| serde_json::from_str(r#"{"headroom-compress":{"token_budget":4000}}"#))
+            .expect("the removed plugin must still deserialize so existing configs do not break");
+        assert!(matches!(p, PluginConfig::HeadroomCompress { token_budget: Some(4000) }));
+    }
 }
