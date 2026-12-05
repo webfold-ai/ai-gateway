@@ -5,7 +5,8 @@ use std::sync::Arc;
 use crate::config::models::Provider as ProviderConfig;
 use crate::providers::{
     anthropic::AnthropicProvider, azure::AzureProvider, bedrock::BedrockProvider,
-    decider::DeciderProvider, openai::OpenAIProvider, provider::Provider, vertexai::VertexAIProvider,
+    decider::DeciderProvider, openai::OpenAIProvider, provider::Provider,
+    vertexai::VertexAIProvider,
 };
 use crate::types::ProviderType;
 

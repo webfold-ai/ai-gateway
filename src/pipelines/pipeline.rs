@@ -120,7 +120,8 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                     // `enforce-pii-core-at-calls-C8nDm2z4LQZIACvCPmPngJ`). It runs in-process now
                     // (no network, no fail-open timeout), and when on, a leaked private key, API key
                     // or JWT is refused (`Block`) rather than forwarded.
-                    let scan_pii = sentryfold_pii_enabled(std::env::var("SENTRYFOLD_PII").ok().as_deref());
+                    let scan_pii =
+                        sentryfold_pii_enabled(std::env::var("SENTRYFOLD_PII").ok().as_deref());
                     // Durable decision log (iotaDB RESP face); unset = off.
                     if let Ok(addr) = std::env::var("IOTADB_RESP_ADDR") {
                         match crate::pipelines::decision_log::current_seq(&addr) {
@@ -425,7 +426,12 @@ fn last_user_message_text(payload: &ChatCompletionRequest) -> String {
 
 /// Whether `SENTRYFOLD_PII` enables PII scanning: ON by default (fail-closed); only `0`, `false` or `off` (any case) turns it off.
 fn sentryfold_pii_enabled(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+    !value.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off"
+        )
+    })
 }
 
 /// The sentryfold verdict for a request's text: injection rules always, PII and secret passes when `scan_pii`.
@@ -798,7 +804,10 @@ mod tests {
         let default_on = sentryfold_pii_enabled(None);
         assert!(default_on);
         assert!(
-            matches!(sentry_verdict(PEM, default_on), sentryfold::Verdict::Block { .. }),
+            matches!(
+                sentry_verdict(PEM, default_on),
+                sentryfold::Verdict::Block { .. }
+            ),
             "{:?}",
             sentry_verdict(PEM, default_on)
         );
@@ -815,9 +824,16 @@ mod tests {
     fn injection_is_judged_the_same_with_pii_on_or_off() {
         let on = sentry_verdict(INJECTION, true);
         let off = sentry_verdict(INJECTION, false);
-        assert_ne!(off, sentryfold::Verdict::Allow, "the injection phrasing must trip a rule");
+        assert_ne!(
+            off,
+            sentryfold::Verdict::Allow,
+            "the injection phrasing must trip a rule"
+        );
         assert_eq!(on, off);
-        assert_eq!(sentry_verdict("what is the capital of France?", true), sentryfold::Verdict::Allow);
+        assert_eq!(
+            sentry_verdict("what is the capital of France?", true),
+            sentryfold::Verdict::Allow
+        );
     }
 
     use crate::{
