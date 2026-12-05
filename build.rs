@@ -23,8 +23,10 @@ fn is_sha(s: &str) -> bool {
 fn main() {
     println!("cargo:rerun-if-env-changed=HUB_GIT_SHA");
     println!("cargo:rerun-if-env-changed=HUB_GIT_DIRTY");
-    println!("cargo:rerun-if-changed=.git/HEAD");
-    println!("cargo:rerun-if-changed=.git/index");
+    // Re-evaluate the stamp on EVERY build. Watching only .git/HEAD and .git/index left a stale "clean" stamp behind when a tracked
+    // file was edited afterwards (the dirty marker never appeared). A path that does not exist is always considered changed, so cargo
+    // runs this script each time; the hub crate is only recompiled when the stamp it emits actually differs.
+    println!("cargo:rerun-if-changed=.hub-stamp-always-rerun");
 
     let from_env = std::env::var("HUB_GIT_SHA").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let (sha, tree) = if let Some(sha) = from_env {
