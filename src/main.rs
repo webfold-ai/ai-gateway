@@ -143,6 +143,11 @@ async fn get_initial_config_and_services(
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // hub --version names the commit this binary was built from (build.rs); it runs before any config is read.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("{}", hub_lib::version::banner());
+        return Ok(());
+    }
     let log_level = std::env::var("RUST_LOG")
         .ok()
         .and_then(|level| level.parse::<Level>().ok())

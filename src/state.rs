@@ -77,7 +77,7 @@ pub struct AppState {
     /// secret→key derivation on every call.
     pub api_keys_secret: Vec<u8>,
     /// Private bearer used only by the trusted platform proxy. When configured, the
-    /// proxy may present it together with a verified `x-ptyktos-tenant` header.
+    /// proxy may present it together with a verified `x-webfold-tenant` header (the old `x-ptyktos-tenant` is accepted, deprecated, through 0.11.x).
     pub platform_token: Option<String>,
 }
 

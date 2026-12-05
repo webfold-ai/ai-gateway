@@ -16,6 +16,10 @@ RUN git config --global url."ssh://git@github.com/".insteadOf "https://github.co
 # "/home/ctown/projects/kleis" }` as an absolute host path in its own Cargo.toml --
 # exposed here as the named build context "kleis" (see docker build --build-context)
 # so it resolves at that same absolute path inside the container, matching the host.
+# The source commit is stamped into the binary by build.rs. A build context has no .git, so pass it:
+#   docker build --build-arg HUB_GIT_SHA=$(git rev-parse HEAD) --build-arg HUB_GIT_DIRTY=0 ...   (1 if the tree is dirty)
+ARG HUB_GIT_SHA=
+ARG HUB_GIT_DIRTY=
 RUN --mount=type=ssh --mount=type=bind,from=kleis,target=/home/ctown/projects/kleis cargo build --release --bin hub
 
 FROM gcr.io/distroless/cc-debian13:debug-nonroot AS runtime

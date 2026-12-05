@@ -31,7 +31,7 @@ four environment variables so nothing is baked in:
 ```
 AI_GATEWAY_URL     default http://10.0.63.10:3111/api/v1
 AI_GATEWAY_TOKEN   the bearer the gateway expects
-AI_GATEWAY_TENANT  sent as x-webfold-tenant (required in platform-token mode). The previous name x-ptyktos-tenant is accepted for ONE release (marked deprecated: response header x-webfold-deprecation on the axum gate, a once-per-process warning on the servelet gate) and then removed; if both are sent they must agree or the request is refused.
+AI_GATEWAY_TENANT  sent as x-webfold-tenant (required in platform-token mode). The previous name x-ptyktos-tenant is accepted through 0.11.x (response header x-webfold-deprecation on both gates, plus a once-per-process warning on the servelet gate) and refused from 0.12.0; if both are sent they must agree, and a header that is not readable text (or is sent twice with different values) is refused.
 AI_GATEWAY_MODELS  comma-separated ids; default minimax/minimax-m3
 ```
 
