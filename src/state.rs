@@ -79,6 +79,10 @@ pub struct AppState {
     /// Private bearer used only by the trusted platform proxy. When configured, the
     /// proxy may present it together with a verified `x-webfold-tenant` header (the old `x-ptyktos-tenant` is accepted, deprecated, through 0.11.x).
     pub platform_token: Option<String>,
+    /// Whether the deprecated `x-ptyktos-tenant` header is still accepted: derived from this
+    /// binary's own version ([`crate::auth::old_header_accepted`]), false from 0.12.0. A field
+    /// (not a call at each request) so both gates read one decision and tests can set it.
+    pub accept_deprecated_tenant_header: bool,
 }
 
 impl AppState {
@@ -118,6 +122,7 @@ impl AppState {
             api_keys,
             api_keys_secret,
             platform_token,
+            accept_deprecated_tenant_header: crate::auth::old_header_accepted(env!("CARGO_PKG_VERSION")),
         })
     }
 
