@@ -265,7 +265,7 @@ async fn main() -> anyhow::Result<()> {
     // Get port configurations
     let gateway_port = std::env::var("PORT").unwrap_or_else(|_| DEFAULT_PORT.to_string());
     // HUB_BIND_HOST (default 0.0.0.0, unchanged): set 127.0.0.1 to keep the gateway on loopback
-    // (the /v1 routes are not behind the API-key middleware, which only guards /api/v1).
+    // (the /v1 routes are not behind the API-key middleware, which guards /api/v1 and /metrics).
     let bind_host = std::env::var("HUB_BIND_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
     let gateway_bind_address = format!("{bind_host}:{gateway_port}");
 
