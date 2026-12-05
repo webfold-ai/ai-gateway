@@ -276,9 +276,17 @@ mod legacy_plugin_tests {
 
     #[test]
     fn a_config_that_still_lists_headroom_compress_keeps_parsing() {
-        let p: PluginConfig = serde_json::from_str(r#"{"type":"headroom-compress","token_budget":4000}"#)
-            .or_else(|_| serde_json::from_str(r#"{"headroom-compress":{"token_budget":4000}}"#))
-            .expect("the removed plugin must still deserialize so existing configs do not break");
-        assert!(matches!(p, PluginConfig::HeadroomCompress { token_budget: Some(4000) }));
+        let p: PluginConfig =
+            serde_json::from_str(r#"{"type":"headroom-compress","token_budget":4000}"#)
+                .or_else(|_| serde_json::from_str(r#"{"headroom-compress":{"token_budget":4000}}"#))
+                .expect(
+                    "the removed plugin must still deserialize so existing configs do not break",
+                );
+        assert!(matches!(
+            p,
+            PluginConfig::HeadroomCompress {
+                token_budget: Some(4000)
+            }
+        ));
     }
 }

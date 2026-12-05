@@ -1,0 +1,40 @@
+# Item 194 — the 4-bit MoE serving route through this gateway.
+#
+# The engine is webtrainer's served path (serving/peregrine, the OpenAI-compatible surface).
+# The gateway fronts it as an OpenAI-compatible provider: no new provider type, no new daemon.
+#
+# Pins (see docs/ITEM-194-4BIT-MOE-SERVING.md §8):
+#   apeiron    webfold-ai/apeiron    @ 1be86dd2afa0ab88266ff1709135b4fa4f8eccb9
+#   webtrainer webfold-ai/webtrainer @ fbc75c393b471727a8cd48cae297934bb2ee09ee
+#   ai-gateway webfold-ai/ai-gateway @ 477580fa939950868b9cd9aea2da8d8cf3979507
+#   model      unsloth/Qwen3.6-35B-A3B-GGUF @ a483e9e6cbd595906af30beda3187c2663a1118c
+#              file Qwen3.6-35B-A3B-UD-Q4_K_M.gguf (Q4_K_M; sha256 in the item-194 receipt)
+#
+# The engine's own address and the key it expects are supplied by the deployment (the secret
+# plane), never by this file.
+
+general:
+  trace_content_enabled: false
+
+providers:
+  # The local engine: webtrainer's served path, OpenAI-compatible.
+  - key: local-apeiron
+    type: openai
+    api_key: ${LOCAL_APEIRON_API_KEY}
+    base_url: "http://127.0.0.1:8080"
+
+models:
+  # The 4-bit A3B MoE class, served from the local engine.
+  - key: qwen3.6-35b-a3b-q4km
+    type: qwen3.6-35b-a3b-q4km
+    provider: local-apeiron
+
+pipelines:
+  - name: default
+    type: chat
+    plugins:
+      - logging:
+          level: info
+      - model-router:
+          models:
+            - qwen3.6-35b-a3b-q4km

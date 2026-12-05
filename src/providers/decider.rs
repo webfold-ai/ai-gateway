@@ -25,8 +25,8 @@ use crate::config::models::{ModelConfig, Provider as ProviderConfig};
 use crate::models::chat::{
     ChatCompletion, ChatCompletionChoice, ChatCompletionRequest, ChatCompletionResponse,
 };
-use crate::models::content::ChatCompletionMessage;
 use crate::models::completion::{CompletionRequest, CompletionResponse};
+use crate::models::content::ChatCompletionMessage;
 use crate::models::content::ChatMessageContent;
 use crate::models::embeddings::{EmbeddingsRequest, EmbeddingsResponse};
 use crate::models::usage::Usage;
@@ -76,13 +76,10 @@ fn load() -> (Option<autofold::AutoUnit>, Vec<String>, usize) {
         ) else {
             continue;
         };
-        let class = labels
-            .iter()
-            .position(|l| l == c)
-            .unwrap_or_else(|| {
-                labels.push(c.to_string());
-                labels.len() - 1
-            });
+        let class = labels.iter().position(|l| l == c).unwrap_or_else(|| {
+            labels.push(c.to_string());
+            labels.len() - 1
+        });
         witnesses.push(autofold::Witness {
             text: t.to_string(),
             class,
@@ -103,12 +100,7 @@ fn load() -> (Option<autofold::AutoUnit>, Vec<String>, usize) {
     }
 }
 
-fn completion(
-    key: &str,
-    text: String,
-    finish: &str,
-    prompt_tokens: u32,
-) -> ChatCompletionResponse {
+fn completion(key: &str, text: String, finish: &str, prompt_tokens: u32) -> ChatCompletionResponse {
     let completion_tokens = (text.split_whitespace().count() as u32).max(1);
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -245,9 +237,13 @@ impl Provider for DeciderProvider {
             .find(|m| m.role == "user")
             .and_then(|m| match &m.content {
                 Some(ChatMessageContent::String(t)) => Some(t.clone()),
-                Some(ChatMessageContent::Array(parts)) => {
-                    Some(parts.iter().map(|p| p.text.clone()).collect::<Vec<_>>().join(" "))
-                }
+                Some(ChatMessageContent::Array(parts)) => Some(
+                    parts
+                        .iter()
+                        .map(|p| p.text.clone())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
                 None => None,
             })
             .ok_or(StatusCode::BAD_REQUEST)?;
@@ -263,13 +259,20 @@ impl Provider for DeciderProvider {
                 "model": _model_config.r#type,
                 "messages": payload.messages,
             });
-            match reqwest::Client::new().post(&target).json(&body).send().await {
+            match reqwest::Client::new()
+                .post(&target)
+                .json(&body)
+                .send()
+                .await
+            {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(parsed) = resp.json::<ChatCompletion>().await {
                         return Ok(ChatCompletionResponse::NonStream(parsed));
                     }
                 }
-                Ok(resp) => tracing::warn!(target: "decider", status = %resp.status(), "escalate arm refused"),
+                Ok(resp) => {
+                    tracing::warn!(target: "decider", status = %resp.status(), "escalate arm refused")
+                }
                 Err(e) => tracing::warn!(target: "decider", error = %e, "escalate arm unreachable"),
             }
         }
