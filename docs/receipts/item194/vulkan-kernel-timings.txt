@@ -1,0 +1,589 @@
+warning: ambiguous glob re-exports
+  --> src/gpu/nn/mod.rs:71:9
+   |
+71 | pub use attn::*;
+   |         ^^^^^^^ the name `POOL_FILL_NPART` in the value namespace is first re-exported here
+...
+82 | pub use pool::*;
+   |         ------- but the name `POOL_FILL_NPART` in the value namespace is also re-exported here
+   |
+   = note: `#[warn(ambiguous_glob_reexports)]` on by default
+
+warning: ambiguous glob re-exports
+  --> src/gpu/nn/mod.rs:71:9
+   |
+71 | pub use attn::*;
+   |         ^^^^^^^ the name `pool_fill_groups` in the value namespace is first re-exported here
+...
+82 | pub use pool::*;
+   |         ------- but the name `pool_fill_groups` in the value namespace is also re-exported here
+
+warning: ambiguous glob re-exports
+  --> src/gpu/nn/mod.rs:71:9
+   |
+71 | pub use attn::*;
+   |         ^^^^^^^ the name `pool_fill_module` in the value namespace is first re-exported here
+...
+82 | pub use pool::*;
+   |         ------- but the name `pool_fill_module` in the value namespace is also re-exported here
+
+warning: ambiguous glob re-exports
+  --> src/gpu/nn/mod.rs:71:9
+   |
+71 | pub use attn::*;
+   |         ^^^^^^^ the name `pool_fill_bytes` in the value namespace is first re-exported here
+...
+82 | pub use pool::*;
+   |         ------- but the name `pool_fill_bytes` in the value namespace is also re-exported here
+
+warning: variable does not need to be mutable
+   --> src/learn/grad/model.rs:519:13
+    |
+519 |         let mut take = |at: &mut usize| -> Result<Vec<i64>, ModelError> {
+    |             ----^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `POOL_FILL_NPART` is never used
+  --> src/gpu/nn/pool.rs:50:11
+   |
+50 | pub const POOL_FILL_NPART: u32 = 16;
+   |           ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `pool_fill_groups` is never used
+  --> src/gpu/nn/pool.rs:53:8
+   |
+53 | pub fn pool_fill_groups(nkv: u32) -> u32 {
+   |        ^^^^^^^^^^^^^^^^
+
+warning: function `pool_fill_module` is never used
+  --> src/gpu/nn/pool.rs:59:8
+   |
+59 | pub fn pool_fill_module(
+   |        ^^^^^^^^^^^^^^^^
+
+warning: function `pool_fill_bytes` is never used
+   --> src/gpu/nn/pool.rs:183:8
+    |
+183 | pub fn pool_fill_bytes(
+    |        ^^^^^^^^^^^^^^^
+
+warning: function `code_select_rowN_avx2` should have a snake case name
+    --> src/engine/kern/nq.rs:1348:11
+     |
+1348 | unsafe fn code_select_rowN_avx2<const N: usize>(
+     |           ^^^^^^^^^^^^^^^^^^^^^ help: convert the identifier to snake case: `code_select_row_n_avx2`
+     |
+     = note: `#[warn(non_snake_case)]` (part of `#[warn(nonstandard_style)]`) on by default
+
+warning: `apeiron` (lib) generated 10 warnings (run `cargo fix --lib -p apeiron` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 0.01s
+     Running tests/gpu_kernel_timings.rs (/opt/item194/target/release/deps/gpu_kernel_timings-79ac29fc33294de0)
+
+running 1 test
+machine: device+driver [NVIDIA GeForce RTX 3060, 580.196.07]; repeats 7 after 3 warmup; timestamp_period 1 ns (64-bit); timed window = vkBeginCommandBuffer..vkQueueWaitIdle, device time = two vkCmdWriteTimestamp2 around the dispatch; gpu lock ~/gpu.lock
+cell submit_floor empty command buffer run 1: wall 61.307 us device 0.736 us
+cell submit_floor empty command buffer run 2: wall 65.966 us device 0.736 us
+cell submit_floor empty command buffer run 3: wall 61.979 us device 0.736 us
+cell submit_floor empty command buffer run 4: wall 65.865 us device 0.992 us
+cell submit_floor empty command buffer run 5: wall 305.683 us device 0.736 us
+cell submit_floor empty command buffer run 6: wall 281.046 us device 0.736 us
+cell submit_floor empty command buffer run 7: wall 58.030 us device 0.960 us
+SUMMARY submit_floor empty command buffer wall mean 128.554 us min 58.030 max 305.683; device mean 0.805 us min 0.736 max 0.992 n 7
+cell norm_bwd_main t=16 w=896 run 1: wall 308.017 us device 6.336 us
+cell norm_bwd_main t=16 w=896 run 2: wall 69.372 us device 6.176 us
+cell norm_bwd_main t=16 w=896 run 3: wall 68.941 us device 5.984 us
+cell norm_bwd_main t=16 w=896 run 4: wall 71.075 us device 5.952 us
+cell norm_bwd_main t=16 w=896 run 5: wall 65.324 us device 6.144 us
+cell norm_bwd_main t=16 w=896 run 6: wall 66.166 us device 5.856 us
+cell norm_bwd_main t=16 w=896 run 7: wall 67.629 us device 6.336 us
+SUMMARY norm_bwd_main t=16 w=896 wall mean 102.361 us min 65.324 max 308.017; device mean 6.112 us min 5.856 max 6.336 n 7
+cell norm_dgamma_reduce t=16 w=896 run 1: wall 66.938 us device 3.936 us
+cell norm_dgamma_reduce t=16 w=896 run 2: wall 68.502 us device 3.712 us
+cell norm_dgamma_reduce t=16 w=896 run 3: wall 63.692 us device 3.296 us
+cell norm_dgamma_reduce t=16 w=896 run 4: wall 68.530 us device 3.680 us
+cell norm_dgamma_reduce t=16 w=896 run 5: wall 515.804 us device 4.480 us
+cell norm_dgamma_reduce t=16 w=896 run 6: wall 472.711 us device 4.576 us
+cell norm_dgamma_reduce t=16 w=896 run 7: wall 63.902 us device 3.328 us
+SUMMARY norm_dgamma_reduce t=16 w=896 wall mean 188.583 us min 63.692 max 515.804; device mean 3.858 us min 3.296 max 4.576 n 7
+cell norm_bwd_main t=512 w=896 run 1: wall 108.356 us device 40.064 us
+cell norm_bwd_main t=512 w=896 run 2: wall 106.313 us device 40.096 us
+cell norm_bwd_main t=512 w=896 run 3: wall 104.399 us device 39.968 us
+cell norm_bwd_main t=512 w=896 run 4: wall 107.835 us device 40.032 us
+cell norm_bwd_main t=512 w=896 run 5: wall 101.854 us device 39.584 us
+cell norm_bwd_main t=512 w=896 run 6: wall 105.161 us device 40.704 us
+cell norm_bwd_main t=512 w=896 run 7: wall 101.022 us device 40.544 us
+SUMMARY norm_bwd_main t=512 w=896 wall mean 104.991 us min 101.022 max 108.356; device mean 40.142 us min 39.584 max 40.704 n 7
+cell norm_dgamma_reduce t=512 w=896 run 1: wall 229.719 us device 161.184 us
+cell norm_dgamma_reduce t=512 w=896 run 2: wall 230.480 us device 161.184 us
+cell norm_dgamma_reduce t=512 w=896 run 3: wall 226.382 us device 161.696 us
+cell norm_dgamma_reduce t=512 w=896 run 4: wall 236.891 us device 161.920 us
+cell norm_dgamma_reduce t=512 w=896 run 5: wall 228.786 us device 161.984 us
+cell norm_dgamma_reduce t=512 w=896 run 6: wall 221.964 us device 161.920 us
+cell norm_dgamma_reduce t=512 w=896 run 7: wall 226.612 us device 161.952 us
+SUMMARY norm_dgamma_reduce t=512 w=896 wall mean 228.691 us min 221.964 max 236.891; device mean 161.691 us min 161.184 max 161.984 n 7
+cell rmsnorm_fwd t=16 w=896 run 1: wall 57.119 us device 4.672 us
+cell rmsnorm_fwd t=16 w=896 run 2: wall 69.823 us device 4.544 us
+cell rmsnorm_fwd t=16 w=896 run 3: wall 59.343 us device 4.416 us
+cell rmsnorm_fwd t=16 w=896 run 4: wall 56.427 us device 5.024 us
+cell rmsnorm_fwd t=16 w=896 run 5: wall 54.164 us device 4.480 us
+cell rmsnorm_fwd t=16 w=896 run 6: wall 53.602 us device 4.992 us
+cell rmsnorm_fwd t=16 w=896 run 7: wall 124.267 us device 5.376 us
+SUMMARY rmsnorm_fwd t=16 w=896 wall mean 67.821 us min 53.602 max 124.267; device mean 4.786 us min 4.416 max 5.376 n 7
+cell rmsnorm_fwd t=512 w=896 run 1: wall 73.661 us device 22.016 us
+cell rmsnorm_fwd t=512 w=896 run 2: wall 75.875 us device 21.568 us
+cell rmsnorm_fwd t=512 w=896 run 3: wall 74.732 us device 22.048 us
+cell rmsnorm_fwd t=512 w=896 run 4: wall 74.211 us device 20.928 us
+cell rmsnorm_fwd t=512 w=896 run 5: wall 72.819 us device 21.120 us
+cell rmsnorm_fwd t=512 w=896 run 6: wall 72.960 us device 21.312 us
+cell rmsnorm_fwd t=512 w=896 run 7: wall 73.950 us device 20.576 us
+SUMMARY rmsnorm_fwd t=512 w=896 wall mean 74.030 us min 72.819 max 75.875; device mean 21.367 us min 20.576 max 22.048 n 7
+cell linear_bwd_input n=1 i=32 o=64 run 1: wall 63.280 us device 9.504 us
+cell linear_bwd_input n=1 i=32 o=64 run 2: wall 64.283 us device 9.792 us
+cell linear_bwd_input n=1 i=32 o=64 run 3: wall 65.715 us device 9.024 us
+cell linear_bwd_input n=1 i=32 o=64 run 4: wall 526.103 us device 10.624 us
+cell linear_bwd_input n=1 i=32 o=64 run 5: wall 480.006 us device 10.240 us
+cell linear_bwd_input n=1 i=32 o=64 run 6: wall 77.117 us device 9.728 us
+cell linear_bwd_input n=1 i=32 o=64 run 7: wall 66.006 us device 9.728 us
+SUMMARY linear_bwd_input n=1 i=32 o=64 wall mean 191.787 us min 63.280 max 526.103; device mean 9.806 us min 9.024 max 10.624 n 7
+cell linear_bwd_weight n=1 i=32 o=64 run 1: wall 128.866 us device 7.648 us
+cell linear_bwd_weight n=1 i=32 o=64 run 2: wall 59.012 us device 6.432 us
+cell linear_bwd_weight n=1 i=32 o=64 run 3: wall 57.619 us device 6.400 us
+cell linear_bwd_weight n=1 i=32 o=64 run 4: wall 58.452 us device 6.752 us
+cell linear_bwd_weight n=1 i=32 o=64 run 5: wall 56.929 us device 6.304 us
+cell linear_bwd_weight n=1 i=32 o=64 run 6: wall 57.439 us device 6.464 us
+cell linear_bwd_weight n=1 i=32 o=64 run 7: wall 69.101 us device 6.560 us
+SUMMARY linear_bwd_weight n=1 i=32 o=64 wall mean 69.631 us min 56.929 max 128.866; device mean 6.651 us min 6.304 max 7.648 n 7
+cell linear_bwd_input n=7 i=64 o=128 run 1: wall 66.547 us device 15.776 us
+cell linear_bwd_input n=7 i=64 o=128 run 2: wall 72.728 us device 15.776 us
+cell linear_bwd_input n=7 i=64 o=128 run 3: wall 84.060 us device 15.744 us
+cell linear_bwd_input n=7 i=64 o=128 run 4: wall 75.765 us device 15.232 us
+cell linear_bwd_input n=7 i=64 o=128 run 5: wall 79.581 us device 15.936 us
+cell linear_bwd_input n=7 i=64 o=128 run 6: wall 89.912 us device 15.744 us
+cell linear_bwd_input n=7 i=64 o=128 run 7: wall 80.775 us device 15.872 us
+SUMMARY linear_bwd_input n=7 i=64 o=128 wall mean 78.481 us min 66.547 max 89.912; device mean 15.726 us min 15.232 max 15.936 n 7
+cell linear_bwd_weight n=7 i=64 o=128 run 1: wall 475.076 us device 9.472 us
+cell linear_bwd_weight n=7 i=64 o=128 run 2: wall 70.504 us device 8.640 us
+cell linear_bwd_weight n=7 i=64 o=128 run 3: wall 71.658 us device 8.000 us
+cell linear_bwd_weight n=7 i=64 o=128 run 4: wall 66.186 us device 8.544 us
+cell linear_bwd_weight n=7 i=64 o=128 run 5: wall 86.896 us device 7.776 us
+cell linear_bwd_weight n=7 i=64 o=128 run 6: wall 72.790 us device 8.608 us
+cell linear_bwd_weight n=7 i=64 o=128 run 7: wall 74.813 us device 8.960 us
+SUMMARY linear_bwd_weight n=7 i=64 o=128 wall mean 131.132 us min 66.186 max 475.076; device mean 8.571 us min 7.776 max 9.472 n 7
+cell linear_bwd_input n=512 i=256 o=256 run 1: wall 90.592 us device 14.880 us
+cell linear_bwd_input n=512 i=256 o=256 run 2: wall 79.071 us device 13.568 us
+cell linear_bwd_input n=512 i=256 o=256 run 3: wall 74.623 us device 14.176 us
+cell linear_bwd_input n=512 i=256 o=256 run 4: wall 76.436 us device 13.696 us
+cell linear_bwd_input n=512 i=256 o=256 run 5: wall 75.073 us device 13.728 us
+cell linear_bwd_input n=512 i=256 o=256 run 6: wall 79.130 us device 14.272 us
+cell linear_bwd_input n=512 i=256 o=256 run 7: wall 73.419 us device 14.080 us
+SUMMARY linear_bwd_input n=512 i=256 o=256 wall mean 78.335 us min 73.419 max 90.592; device mean 14.057 us min 13.568 max 14.880 n 7
+cell linear_bwd_weight n=512 i=256 o=256 run 1: wall 81.344 us device 21.504 us
+cell linear_bwd_weight n=512 i=256 o=256 run 2: wall 85.302 us device 22.016 us
+cell linear_bwd_weight n=512 i=256 o=256 run 3: wall 81.757 us device 21.280 us
+cell linear_bwd_weight n=512 i=256 o=256 run 4: wall 87.266 us device 21.920 us
+cell linear_bwd_weight n=512 i=256 o=256 run 5: wall 81.706 us device 21.920 us
+cell linear_bwd_weight n=512 i=256 o=256 run 6: wall 86.354 us device 21.888 us
+cell linear_bwd_weight n=512 i=256 o=256 run 7: wall 503.650 us device 23.936 us
+SUMMARY linear_bwd_weight n=512 i=256 o=256 wall mean 143.911 us min 81.344 max 503.650; device mean 22.066 us min 21.280 max 23.936 n 7
+cell attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 run 1: wall 52.711 us device 4.064 us
+cell attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 run 2: wall 52.421 us device 4.096 us
+cell attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 run 3: wall 55.987 us device 4.064 us
+cell attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 run 4: wall 53.242 us device 3.552 us
+cell attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 run 5: wall 51.948 us device 4.288 us
+cell attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 run 6: wall 62.660 us device 3.968 us
+cell attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 run 7: wall 55.194 us device 4.032 us
+SUMMARY attn_rowsum_tiled t=1 nh=2 nkv=1 hd=8 wall mean 54.880 us min 51.948 max 62.660; device mean 4.009 us min 3.552 max 4.288 n 7
+cell attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 run 1: wall 50.136 us device 3.744 us
+cell attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 run 2: wall 51.227 us device 3.072 us
+cell attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 run 3: wall 50.597 us device 3.488 us
+cell attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 run 4: wall 50.797 us device 3.136 us
+cell attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 run 5: wall 52.890 us device 3.712 us
+cell attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 run 6: wall 50.586 us device 3.552 us
+cell attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 run 7: wall 51.128 us device 3.008 us
+SUMMARY attn_rowsum_reduce t=1 nh=2 nkv=1 hd=8 wall mean 51.052 us min 50.136 max 52.890; device mean 3.387 us min 3.008 max 3.744 n 7
+cell attn_ds t=1 nh=2 nkv=1 hd=8 run 1: wall 67.418 us device 3.680 us
+cell attn_ds t=1 nh=2 nkv=1 hd=8 run 2: wall 490.666 us device 4.768 us
+cell attn_ds t=1 nh=2 nkv=1 hd=8 run 3: wall 467.831 us device 4.544 us
+cell attn_ds t=1 nh=2 nkv=1 hd=8 run 4: wall 54.755 us device 3.456 us
+cell attn_ds t=1 nh=2 nkv=1 hd=8 run 5: wall 53.342 us device 4.000 us
+cell attn_ds t=1 nh=2 nkv=1 hd=8 run 6: wall 53.182 us device 3.936 us
+cell attn_ds t=1 nh=2 nkv=1 hd=8 run 7: wall 51.598 us device 3.296 us
+SUMMARY attn_ds t=1 nh=2 nkv=1 hd=8 wall mean 176.970 us min 51.598 max 490.666; device mean 3.954 us min 3.296 max 4.768 n 7
+cell attn_dq t=1 nh=2 nkv=1 hd=8 run 1: wall 50.716 us device 3.872 us
+cell attn_dq t=1 nh=2 nkv=1 hd=8 run 2: wall 51.607 us device 3.872 us
+cell attn_dq t=1 nh=2 nkv=1 hd=8 run 3: wall 51.108 us device 3.392 us
+cell attn_dq t=1 nh=2 nkv=1 hd=8 run 4: wall 50.878 us device 3.904 us
+cell attn_dq t=1 nh=2 nkv=1 hd=8 run 5: wall 60.666 us device 3.552 us
+cell attn_dq t=1 nh=2 nkv=1 hd=8 run 6: wall 64.663 us device 3.360 us
+cell attn_dq t=1 nh=2 nkv=1 hd=8 run 7: wall 71.297 us device 3.936 us
+SUMMARY attn_dq t=1 nh=2 nkv=1 hd=8 wall mean 57.276 us min 50.716 max 71.297; device mean 3.698 us min 3.360 max 3.936 n 7
+cell attn_dkdv t=1 nh=2 nkv=1 hd=8 run 1: wall 62.660 us device 3.840 us
+cell attn_dkdv t=1 nh=2 nkv=1 hd=8 run 2: wall 60.515 us device 3.808 us
+cell attn_dkdv t=1 nh=2 nkv=1 hd=8 run 3: wall 60.937 us device 4.128 us
+cell attn_dkdv t=1 nh=2 nkv=1 hd=8 run 4: wall 63.301 us device 3.424 us
+cell attn_dkdv t=1 nh=2 nkv=1 hd=8 run 5: wall 60.806 us device 3.840 us
+cell attn_dkdv t=1 nh=2 nkv=1 hd=8 run 6: wall 64.403 us device 3.584 us
+cell attn_dkdv t=1 nh=2 nkv=1 hd=8 run 7: wall 64.483 us device 3.936 us
+SUMMARY attn_dkdv t=1 nh=2 nkv=1 hd=8 wall mean 62.444 us min 60.515 max 64.483; device mean 3.794 us min 3.424 max 4.128 n 7
+cell attn_bwd_chain t=1 nh=2 nkv=1 hd=8 run 1: wall 521.233 us device 13.184 us
+cell attn_bwd_chain t=1 nh=2 nkv=1 hd=8 run 2: wall 77.358 us device 11.744 us
+cell attn_bwd_chain t=1 nh=2 nkv=1 hd=8 run 3: wall 74.002 us device 11.584 us
+cell attn_bwd_chain t=1 nh=2 nkv=1 hd=8 run 4: wall 76.336 us device 11.744 us
+cell attn_bwd_chain t=1 nh=2 nkv=1 hd=8 run 5: wall 73.501 us device 11.616 us
+cell attn_bwd_chain t=1 nh=2 nkv=1 hd=8 run 6: wall 76.166 us device 11.552 us
+cell attn_bwd_chain t=1 nh=2 nkv=1 hd=8 run 7: wall 74.533 us device 11.936 us
+SUMMARY attn_bwd_chain t=1 nh=2 nkv=1 hd=8 wall mean 139.018 us min 73.501 max 521.233; device mean 11.909 us min 11.552 max 13.184 n 7
+cell attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 run 1: wall 65.905 us device 3.680 us
+cell attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 run 2: wall 65.605 us device 4.160 us
+cell attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 run 3: wall 63.621 us device 3.584 us
+cell attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 run 4: wall 64.663 us device 4.512 us
+cell attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 run 5: wall 68.832 us device 3.872 us
+cell attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 run 6: wall 62.549 us device 3.840 us
+cell attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 run 7: wall 81.404 us device 4.512 us
+SUMMARY attn_rowsum_tiled t=7 nh=2 nkv=1 hd=16 wall mean 67.511 us min 62.549 max 81.404; device mean 4.023 us min 3.584 max 4.512 n 7
+cell attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 run 1: wall 83.560 us device 3.552 us
+cell attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 run 2: wall 68.110 us device 3.232 us
+cell attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 run 3: wall 70.073 us device 3.968 us
+cell attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 run 4: wall 66.126 us device 3.584 us
+cell attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 run 5: wall 593.371 us device 4.992 us
+cell attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 run 6: wall 465.087 us device 4.384 us
+cell attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 run 7: wall 65.855 us device 3.744 us
+SUMMARY attn_rowsum_reduce t=7 nh=2 nkv=1 hd=16 wall mean 201.740 us min 65.855 max 593.371; device mean 3.922 us min 3.232 max 4.992 n 7
+cell attn_ds t=7 nh=2 nkv=1 hd=16 run 1: wall 63.250 us device 4.032 us
+cell attn_ds t=7 nh=2 nkv=1 hd=16 run 2: wall 131.550 us device 5.056 us
+cell attn_ds t=7 nh=2 nkv=1 hd=16 run 3: wall 61.016 us device 3.616 us
+cell attn_ds t=7 nh=2 nkv=1 hd=16 run 4: wall 66.377 us device 3.904 us
+cell attn_ds t=7 nh=2 nkv=1 hd=16 run 5: wall 61.558 us device 3.520 us
+cell attn_ds t=7 nh=2 nkv=1 hd=16 run 6: wall 65.925 us device 3.488 us
+cell attn_ds t=7 nh=2 nkv=1 hd=16 run 7: wall 76.726 us device 4.000 us
+SUMMARY attn_ds t=7 nh=2 nkv=1 hd=16 wall mean 75.200 us min 61.016 max 131.550; device mean 3.945 us min 3.488 max 5.056 n 7
+cell attn_dq t=7 nh=2 nkv=1 hd=16 run 1: wall 68.711 us device 3.424 us
+cell attn_dq t=7 nh=2 nkv=1 hd=16 run 2: wall 72.929 us device 4.000 us
+cell attn_dq t=7 nh=2 nkv=1 hd=16 run 3: wall 66.807 us device 4.224 us
+cell attn_dq t=7 nh=2 nkv=1 hd=16 run 4: wall 71.136 us device 4.416 us
+cell attn_dq t=7 nh=2 nkv=1 hd=16 run 5: wall 69.824 us device 4.192 us
+cell attn_dq t=7 nh=2 nkv=1 hd=16 run 6: wall 71.025 us device 4.384 us
+cell attn_dq t=7 nh=2 nkv=1 hd=16 run 7: wall 69.592 us device 4.288 us
+SUMMARY attn_dq t=7 nh=2 nkv=1 hd=16 wall mean 70.003 us min 66.807 max 72.929; device mean 4.133 us min 3.424 max 4.416 n 7
+cell attn_dkdv t=7 nh=2 nkv=1 hd=16 run 1: wall 62.379 us device 4.512 us
+cell attn_dkdv t=7 nh=2 nkv=1 hd=16 run 2: wall 697.149 us device 4.096 us
+cell attn_dkdv t=7 nh=2 nkv=1 hd=16 run 3: wall 71.406 us device 5.664 us
+cell attn_dkdv t=7 nh=2 nkv=1 hd=16 run 4: wall 524.429 us device 5.248 us
+cell attn_dkdv t=7 nh=2 nkv=1 hd=16 run 5: wall 473.271 us device 4.896 us
+cell attn_dkdv t=7 nh=2 nkv=1 hd=16 run 6: wall 67.138 us device 4.128 us
+cell attn_dkdv t=7 nh=2 nkv=1 hd=16 run 7: wall 92.406 us device 3.872 us
+SUMMARY attn_dkdv t=7 nh=2 nkv=1 hd=16 wall mean 284.025 us min 62.379 max 697.149; device mean 4.631 us min 3.872 max 5.664 n 7
+cell attn_bwd_chain t=7 nh=2 nkv=1 hd=16 run 1: wall 90.281 us device 11.840 us
+cell attn_bwd_chain t=7 nh=2 nkv=1 hd=16 run 2: wall 80.173 us device 12.480 us
+cell attn_bwd_chain t=7 nh=2 nkv=1 hd=16 run 3: wall 90.522 us device 12.672 us
+cell attn_bwd_chain t=7 nh=2 nkv=1 hd=16 run 4: wall 86.305 us device 12.736 us
+cell attn_bwd_chain t=7 nh=2 nkv=1 hd=16 run 5: wall 77.687 us device 11.968 us
+cell attn_bwd_chain t=7 nh=2 nkv=1 hd=16 run 6: wall 74.663 us device 12.512 us
+cell attn_bwd_chain t=7 nh=2 nkv=1 hd=16 run 7: wall 71.488 us device 12.320 us
+SUMMARY attn_bwd_chain t=7 nh=2 nkv=1 hd=16 wall mean 81.588 us min 71.488 max 90.522; device mean 12.361 us min 11.840 max 12.736 n 7
+cell attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 run 1: wall 65.214 us device 4.448 us
+cell attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 run 2: wall 72.038 us device 3.904 us
+cell attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 run 3: wall 66.407 us device 4.640 us
+cell attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 run 4: wall 64.332 us device 4.160 us
+cell attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 run 5: wall 80.714 us device 4.512 us
+cell attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 run 6: wall 70.084 us device 4.768 us
+cell attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 run 7: wall 493.310 us device 4.864 us
+SUMMARY attn_rowsum_tiled t=16 nh=4 nkv=2 hd=16 wall mean 130.300 us min 64.332 max 493.310; device mean 4.471 us min 3.904 max 4.864 n 7
+cell attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 run 1: wall 65.695 us device 3.008 us
+cell attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 run 2: wall 65.204 us device 4.416 us
+cell attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 run 3: wall 66.547 us device 3.584 us
+cell attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 run 4: wall 65.505 us device 3.808 us
+cell attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 run 5: wall 135.418 us device 3.968 us
+cell attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 run 6: wall 65.364 us device 3.968 us
+cell attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 run 7: wall 77.137 us device 3.776 us
+SUMMARY attn_rowsum_reduce t=16 nh=4 nkv=2 hd=16 wall mean 77.267 us min 65.204 max 135.418; device mean 3.790 us min 3.008 max 4.416 n 7
+cell attn_ds t=16 nh=4 nkv=2 hd=16 run 1: wall 63.521 us device 4.064 us
+cell attn_ds t=16 nh=4 nkv=2 hd=16 run 2: wall 61.798 us device 4.352 us
+cell attn_ds t=16 nh=4 nkv=2 hd=16 run 3: wall 62.880 us device 4.512 us
+cell attn_ds t=16 nh=4 nkv=2 hd=16 run 4: wall 60.856 us device 4.160 us
+cell attn_ds t=16 nh=4 nkv=2 hd=16 run 5: wall 64.052 us device 3.648 us
+cell attn_ds t=16 nh=4 nkv=2 hd=16 run 6: wall 60.385 us device 3.616 us
+cell attn_ds t=16 nh=4 nkv=2 hd=16 run 7: wall 77.066 us device 4.288 us
+SUMMARY attn_ds t=16 nh=4 nkv=2 hd=16 wall mean 64.365 us min 60.385 max 77.066; device mean 4.091 us min 3.616 max 4.512 n 7
+cell attn_dq t=16 nh=4 nkv=2 hd=16 run 1: wall 63.411 us device 4.576 us
+cell attn_dq t=16 nh=4 nkv=2 hd=16 run 2: wall 60.455 us device 4.640 us
+cell attn_dq t=16 nh=4 nkv=2 hd=16 run 3: wall 63.541 us device 4.096 us
+cell attn_dq t=16 nh=4 nkv=2 hd=16 run 4: wall 62.790 us device 4.416 us
+cell attn_dq t=16 nh=4 nkv=2 hd=16 run 5: wall 64.893 us device 4.672 us
+cell attn_dq t=16 nh=4 nkv=2 hd=16 run 6: wall 60.856 us device 3.904 us
+cell attn_dq t=16 nh=4 nkv=2 hd=16 run 7: wall 510.473 us device 4.608 us
+SUMMARY attn_dq t=16 nh=4 nkv=2 hd=16 wall mean 126.631 us min 60.455 max 510.473; device mean 4.416 us min 3.904 max 4.672 n 7
+cell attn_dkdv t=16 nh=4 nkv=2 hd=16 run 1: wall 62.379 us device 4.480 us
+cell attn_dkdv t=16 nh=4 nkv=2 hd=16 run 2: wall 66.146 us device 3.904 us
+cell attn_dkdv t=16 nh=4 nkv=2 hd=16 run 3: wall 65.605 us device 5.216 us
+cell attn_dkdv t=16 nh=4 nkv=2 hd=16 run 4: wall 135.107 us device 4.864 us
+cell attn_dkdv t=16 nh=4 nkv=2 hd=16 run 5: wall 66.437 us device 4.576 us
+cell attn_dkdv t=16 nh=4 nkv=2 hd=16 run 6: wall 77.509 us device 4.576 us
+cell attn_dkdv t=16 nh=4 nkv=2 hd=16 run 7: wall 65.525 us device 4.704 us
+SUMMARY attn_dkdv t=16 nh=4 nkv=2 hd=16 wall mean 76.958 us min 62.379 max 135.107; device mean 4.617 us min 3.904 max 5.216 n 7
+cell attn_bwd_chain t=16 nh=4 nkv=2 hd=16 run 1: wall 74.912 us device 13.280 us
+cell attn_bwd_chain t=16 nh=4 nkv=2 hd=16 run 2: wall 75.774 us device 13.472 us
+cell attn_bwd_chain t=16 nh=4 nkv=2 hd=16 run 3: wall 77.517 us device 13.600 us
+cell attn_bwd_chain t=16 nh=4 nkv=2 hd=16 run 4: wall 82.698 us device 13.184 us
+cell attn_bwd_chain t=16 nh=4 nkv=2 hd=16 run 5: wall 77.318 us device 13.216 us
+cell attn_bwd_chain t=16 nh=4 nkv=2 hd=16 run 6: wall 75.614 us device 13.536 us
+cell attn_bwd_chain t=16 nh=4 nkv=2 hd=16 run 7: wall 75.515 us device 14.176 us
+SUMMARY attn_bwd_chain t=16 nh=4 nkv=2 hd=16 wall mean 77.050 us min 74.912 max 82.698; device mean 13.495 us min 13.184 max 14.176 n 7
+cell attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 run 1: wall 72.658 us device 6.496 us
+cell attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 run 2: wall 71.927 us device 7.744 us
+cell attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 run 3: wall 71.307 us device 6.560 us
+cell attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 run 4: wall 72.398 us device 6.752 us
+cell attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 run 5: wall 73.520 us device 7.424 us
+cell attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 run 6: wall 74.132 us device 7.232 us
+cell attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 run 7: wall 141.529 us device 8.160 us
+SUMMARY attn_rowsum_tiled t=64 nh=4 nkv=2 hd=32 wall mean 82.496 us min 71.307 max 141.529; device mean 7.195 us min 6.496 max 8.160 n 7
+cell attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 run 1: wall 63.701 us device 3.680 us
+cell attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 run 2: wall 64.202 us device 3.360 us
+cell attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 run 3: wall 61.838 us device 3.456 us
+cell attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 run 4: wall 113.937 us device 3.616 us
+cell attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 run 5: wall 67.598 us device 3.776 us
+cell attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 run 6: wall 74.994 us device 3.872 us
+cell attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 run 7: wall 63.601 us device 4.096 us
+SUMMARY attn_rowsum_reduce t=64 nh=4 nkv=2 hd=32 wall mean 72.839 us min 61.838 max 113.937; device mean 3.694 us min 3.360 max 4.096 n 7
+cell attn_ds t=64 nh=4 nkv=2 hd=32 run 1: wall 63.982 us device 7.200 us
+cell attn_ds t=64 nh=4 nkv=2 hd=32 run 2: wall 69.623 us device 7.008 us
+cell attn_ds t=64 nh=4 nkv=2 hd=32 run 3: wall 77.578 us device 6.848 us
+cell attn_ds t=64 nh=4 nkv=2 hd=32 run 4: wall 70.334 us device 7.104 us
+cell attn_ds t=64 nh=4 nkv=2 hd=32 run 5: wall 68.240 us device 7.296 us
+cell attn_ds t=64 nh=4 nkv=2 hd=32 run 6: wall 66.857 us device 6.784 us
+cell attn_ds t=64 nh=4 nkv=2 hd=32 run 7: wall 69.593 us device 7.168 us
+SUMMARY attn_ds t=64 nh=4 nkv=2 hd=32 wall mean 69.458 us min 63.982 max 77.578; device mean 7.058 us min 6.784 max 7.296 n 7
+cell attn_dq t=64 nh=4 nkv=2 hd=32 run 1: wall 72.749 us device 6.656 us
+cell attn_dq t=64 nh=4 nkv=2 hd=32 run 2: wall 70.805 us device 7.488 us
+cell attn_dq t=64 nh=4 nkv=2 hd=32 run 3: wall 68.721 us device 7.264 us
+cell attn_dq t=64 nh=4 nkv=2 hd=32 run 4: wall 69.654 us device 7.328 us
+cell attn_dq t=64 nh=4 nkv=2 hd=32 run 5: wall 70.625 us device 7.520 us
+cell attn_dq t=64 nh=4 nkv=2 hd=32 run 6: wall 69.713 us device 7.392 us
+cell attn_dq t=64 nh=4 nkv=2 hd=32 run 7: wall 143.613 us device 7.488 us
+SUMMARY attn_dq t=64 nh=4 nkv=2 hd=32 wall mean 80.840 us min 68.721 max 143.613; device mean 7.305 us min 6.656 max 7.520 n 7
+cell attn_dkdv t=64 nh=4 nkv=2 hd=32 run 1: wall 67.789 us device 7.104 us
+cell attn_dkdv t=64 nh=4 nkv=2 hd=32 run 2: wall 70.073 us device 7.424 us
+cell attn_dkdv t=64 nh=4 nkv=2 hd=32 run 3: wall 67.389 us device 7.584 us
+cell attn_dkdv t=64 nh=4 nkv=2 hd=32 run 4: wall 66.537 us device 7.104 us
+cell attn_dkdv t=64 nh=4 nkv=2 hd=32 run 5: wall 68.531 us device 7.968 us
+cell attn_dkdv t=64 nh=4 nkv=2 hd=32 run 6: wall 66.106 us device 6.944 us
+cell attn_dkdv t=64 nh=4 nkv=2 hd=32 run 7: wall 81.064 us device 7.008 us
+SUMMARY attn_dkdv t=64 nh=4 nkv=2 hd=32 wall mean 69.641 us min 66.106 max 81.064; device mean 7.305 us min 6.944 max 7.968 n 7
+cell attn_bwd_chain t=64 nh=4 nkv=2 hd=32 run 1: wall 96.604 us device 25.216 us
+cell attn_bwd_chain t=64 nh=4 nkv=2 hd=32 run 2: wall 88.558 us device 24.608 us
+cell attn_bwd_chain t=64 nh=4 nkv=2 hd=32 run 3: wall 92.838 us device 25.152 us
+cell attn_bwd_chain t=64 nh=4 nkv=2 hd=32 run 4: wall 86.204 us device 25.024 us
+cell attn_bwd_chain t=64 nh=4 nkv=2 hd=32 run 5: wall 91.635 us device 24.928 us
+cell attn_bwd_chain t=64 nh=4 nkv=2 hd=32 run 6: wall 89.551 us device 24.480 us
+cell attn_bwd_chain t=64 nh=4 nkv=2 hd=32 run 7: wall 96.244 us device 24.480 us
+SUMMARY attn_bwd_chain t=64 nh=4 nkv=2 hd=32 wall mean 91.662 us min 86.204 max 96.604; device mean 24.841 us min 24.480 max 25.216 n 7
+cell attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 run 1: wall 65.805 us device 4.576 us
+cell attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 run 2: wall 68.280 us device 4.896 us
+cell attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 run 3: wall 67.650 us device 5.152 us
+cell attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 run 4: wall 66.286 us device 5.120 us
+cell attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 run 5: wall 79.421 us device 5.120 us
+cell attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 run 6: wall 68.050 us device 4.288 us
+cell attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 run 7: wall 78.219 us device 4.288 us
+SUMMARY attn_rowsum_tiled t=8 nh=2 nkv=1 hd=64 wall mean 70.530 us min 65.805 max 79.421; device mean 4.777 us min 4.288 max 5.152 n 7
+cell attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 run 1: wall 62.859 us device 3.136 us
+cell attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 run 2: wall 63.751 us device 3.584 us
+cell attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 run 3: wall 65.985 us device 3.584 us
+cell attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 run 4: wall 61.286 us device 3.168 us
+cell attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 run 5: wall 64.744 us device 3.744 us
+cell attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 run 6: wall 62.650 us device 3.584 us
+cell attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 run 7: wall 64.863 us device 3.680 us
+SUMMARY attn_rowsum_reduce t=8 nh=2 nkv=1 hd=64 wall mean 63.734 us min 61.286 max 65.985; device mean 3.497 us min 3.136 max 3.744 n 7
+cell attn_ds t=8 nh=2 nkv=1 hd=64 run 1: wall 66.036 us device 4.768 us
+cell attn_ds t=8 nh=2 nkv=1 hd=64 run 2: wall 487.128 us device 5.632 us
+cell attn_ds t=8 nh=2 nkv=1 hd=64 run 3: wall 461.349 us device 5.824 us
+cell attn_ds t=8 nh=2 nkv=1 hd=64 run 4: wall 66.296 us device 4.768 us
+cell attn_ds t=8 nh=2 nkv=1 hd=64 run 5: wall 63.050 us device 4.800 us
+cell attn_ds t=8 nh=2 nkv=1 hd=64 run 6: wall 65.405 us device 4.448 us
+cell attn_ds t=8 nh=2 nkv=1 hd=64 run 7: wall 62.239 us device 4.512 us
+SUMMARY attn_ds t=8 nh=2 nkv=1 hd=64 wall mean 181.643 us min 62.239 max 487.128; device mean 4.965 us min 4.448 max 5.824 n 7
+cell attn_dq t=8 nh=2 nkv=1 hd=64 run 1: wall 62.278 us device 4.128 us
+cell attn_dq t=8 nh=2 nkv=1 hd=64 run 2: wall 62.098 us device 4.192 us
+cell attn_dq t=8 nh=2 nkv=1 hd=64 run 3: wall 66.166 us device 3.328 us
+cell attn_dq t=8 nh=2 nkv=1 hd=64 run 4: wall 63.832 us device 3.520 us
+cell attn_dq t=8 nh=2 nkv=1 hd=64 run 5: wall 61.516 us device 3.904 us
+cell attn_dq t=8 nh=2 nkv=1 hd=64 run 6: wall 62.238 us device 3.616 us
+cell attn_dq t=8 nh=2 nkv=1 hd=64 run 7: wall 81.686 us device 3.808 us
+SUMMARY attn_dq t=8 nh=2 nkv=1 hd=64 wall mean 65.688 us min 61.516 max 81.686; device mean 3.785 us min 3.328 max 4.192 n 7
+cell attn_dkdv t=8 nh=2 nkv=1 hd=64 run 1: wall 71.256 us device 4.160 us
+cell attn_dkdv t=8 nh=2 nkv=1 hd=64 run 2: wall 2024.229 us device 5.120 us
+cell attn_dkdv t=8 nh=2 nkv=1 hd=64 run 3: wall 82.086 us device 4.192 us
+cell attn_dkdv t=8 nh=2 nkv=1 hd=64 run 4: wall 106.422 us device 4.320 us
+cell attn_dkdv t=8 nh=2 nkv=1 hd=64 run 5: wall 84.873 us device 5.152 us
+cell attn_dkdv t=8 nh=2 nkv=1 hd=64 run 6: wall 71.367 us device 4.640 us
+cell attn_dkdv t=8 nh=2 nkv=1 hd=64 run 7: wall 80.875 us device 4.928 us
+SUMMARY attn_dkdv t=8 nh=2 nkv=1 hd=64 wall mean 360.158 us min 71.256 max 2024.229; device mean 4.645 us min 4.160 max 5.152 n 7
+cell attn_bwd_chain t=8 nh=2 nkv=1 hd=64 run 1: wall 545.891 us device 14.944 us
+cell attn_bwd_chain t=8 nh=2 nkv=1 hd=64 run 2: wall 80.635 us device 13.920 us
+cell attn_bwd_chain t=8 nh=2 nkv=1 hd=64 run 3: wall 81.777 us device 14.240 us
+cell attn_bwd_chain t=8 nh=2 nkv=1 hd=64 run 4: wall 76.867 us device 14.112 us
+cell attn_bwd_chain t=8 nh=2 nkv=1 hd=64 run 5: wall 80.203 us device 13.408 us
+cell attn_bwd_chain t=8 nh=2 nkv=1 hd=64 run 6: wall 77.298 us device 14.016 us
+cell attn_bwd_chain t=8 nh=2 nkv=1 hd=64 run 7: wall 99.509 us device 13.888 us
+SUMMARY attn_bwd_chain t=8 nh=2 nkv=1 hd=64 wall mean 148.883 us min 76.867 max 545.891; device mean 14.075 us min 13.408 max 14.944 n 7
+cell attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 run 1: wall 80.624 us device 4.416 us
+cell attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 run 2: wall 78.870 us device 4.768 us
+cell attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 run 3: wall 72.768 us device 4.160 us
+cell attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 run 4: wall 78.539 us device 4.640 us
+cell attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 run 5: wall 72.758 us device 4.640 us
+cell attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 run 6: wall 81.296 us device 4.512 us
+cell attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 run 7: wall 84.381 us device 4.704 us
+SUMMARY attn_rowsum_tiled t=5 nh=2 nkv=1 hd=48 wall mean 78.462 us min 72.758 max 84.381; device mean 4.549 us min 4.160 max 4.768 n 7
+cell attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 run 1: wall 65.575 us device 3.584 us
+cell attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 run 2: wall 64.593 us device 4.032 us
+cell attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 run 3: wall 67.910 us device 3.872 us
+cell attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 run 4: wall 64.012 us device 3.744 us
+cell attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 run 5: wall 617.677 us device 4.416 us
+cell attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 run 6: wall 555.118 us device 4.736 us
+cell attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 run 7: wall 66.637 us device 3.584 us
+SUMMARY attn_rowsum_reduce t=5 nh=2 nkv=1 hd=48 wall mean 214.503 us min 64.012 max 617.677; device mean 3.995 us min 3.584 max 4.736 n 7
+cell attn_ds t=5 nh=2 nkv=1 hd=48 run 1: wall 66.817 us device 4.416 us
+cell attn_ds t=5 nh=2 nkv=1 hd=48 run 2: wall 137.012 us device 4.640 us
+cell attn_ds t=5 nh=2 nkv=1 hd=48 run 3: wall 67.729 us device 4.256 us
+cell attn_ds t=5 nh=2 nkv=1 hd=48 run 4: wall 76.525 us device 4.192 us
+cell attn_ds t=5 nh=2 nkv=1 hd=48 run 5: wall 67.589 us device 3.776 us
+cell attn_ds t=5 nh=2 nkv=1 hd=48 run 6: wall 75.804 us device 4.480 us
+cell attn_ds t=5 nh=2 nkv=1 hd=48 run 7: wall 66.206 us device 4.448 us
+SUMMARY attn_ds t=5 nh=2 nkv=1 hd=48 wall mean 79.669 us min 66.206 max 137.012; device mean 4.315 us min 3.776 max 4.640 n 7
+cell attn_dq t=5 nh=2 nkv=1 hd=48 run 1: wall 68.431 us device 3.200 us
+cell attn_dq t=5 nh=2 nkv=1 hd=48 run 2: wall 63.551 us device 3.808 us
+cell attn_dq t=5 nh=2 nkv=1 hd=48 run 3: wall 75.224 us device 4.256 us
+cell attn_dq t=5 nh=2 nkv=1 hd=48 run 4: wall 64.884 us device 4.064 us
+cell attn_dq t=5 nh=2 nkv=1 hd=48 run 5: wall 112.835 us device 4.288 us
+cell attn_dq t=5 nh=2 nkv=1 hd=48 run 6: wall 81.264 us device 3.904 us
+cell attn_dq t=5 nh=2 nkv=1 hd=48 run 7: wall 72.047 us device 3.904 us
+SUMMARY attn_dq t=5 nh=2 nkv=1 hd=48 wall mean 76.891 us min 63.551 max 112.835; device mean 3.918 us min 3.200 max 4.288 n 7
+cell attn_dkdv t=5 nh=2 nkv=1 hd=48 run 1: wall 96.393 us device 4.704 us
+cell attn_dkdv t=5 nh=2 nkv=1 hd=48 run 2: wall 78.380 us device 4.768 us
+cell attn_dkdv t=5 nh=2 nkv=1 hd=48 run 3: wall 68.540 us device 5.088 us
+cell attn_dkdv t=5 nh=2 nkv=1 hd=48 run 4: wall 510.353 us device 5.280 us
+cell attn_dkdv t=5 nh=2 nkv=1 hd=48 run 5: wall 519.330 us device 5.600 us
+cell attn_dkdv t=5 nh=2 nkv=1 hd=48 run 6: wall 81.495 us device 4.032 us
+cell attn_dkdv t=5 nh=2 nkv=1 hd=48 run 7: wall 86.806 us device 4.800 us
+SUMMARY attn_dkdv t=5 nh=2 nkv=1 hd=48 wall mean 205.900 us min 68.540 max 519.330; device mean 4.896 us min 4.032 max 5.600 n 7
+cell attn_bwd_chain t=5 nh=2 nkv=1 hd=48 run 1: wall 77.607 us device 12.576 us
+cell attn_bwd_chain t=5 nh=2 nkv=1 hd=48 run 2: wall 78.960 us device 12.864 us
+cell attn_bwd_chain t=5 nh=2 nkv=1 hd=48 run 3: wall 77.919 us device 13.120 us
+cell attn_bwd_chain t=5 nh=2 nkv=1 hd=48 run 4: wall 79.432 us device 13.728 us
+cell attn_bwd_chain t=5 nh=2 nkv=1 hd=48 run 5: wall 79.922 us device 12.896 us
+cell attn_bwd_chain t=5 nh=2 nkv=1 hd=48 run 6: wall 82.418 us device 13.216 us
+cell attn_bwd_chain t=5 nh=2 nkv=1 hd=48 run 7: wall 77.468 us device 12.896 us
+SUMMARY attn_bwd_chain t=5 nh=2 nkv=1 hd=48 wall mean 79.104 us min 77.468 max 82.418; device mean 13.042 us min 12.576 max 13.728 n 7
+cell attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 run 1: wall 109.257 us device 37.152 us
+cell attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 run 2: wall 115.681 us device 36.384 us
+cell attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 run 3: wall 111.874 us device 37.024 us
+cell attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 run 4: wall 110.721 us device 35.936 us
+cell attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 run 5: wall 111.161 us device 36.576 us
+cell attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 run 6: wall 108.015 us device 36.640 us
+cell attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 run 7: wall 628.778 us device 37.376 us
+SUMMARY attn_rowsum_tiled t=256 nh=4 nkv=2 hd=32 wall mean 185.070 us min 108.015 max 628.778; device mean 36.727 us min 35.936 max 37.376 n 7
+cell attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 run 1: wall 96.604 us device 4.416 us
+cell attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 run 2: wall 78.750 us device 4.096 us
+cell attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 run 3: wall 81.667 us device 4.192 us
+cell attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 run 4: wall 77.729 us device 4.768 us
+cell attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 run 5: wall 152.179 us device 5.152 us
+cell attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 run 6: wall 78.199 us device 4.544 us
+cell attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 run 7: wall 77.388 us device 4.768 us
+SUMMARY attn_rowsum_reduce t=256 nh=4 nkv=2 hd=32 wall mean 91.788 us min 77.388 max 152.179; device mean 4.562 us min 4.096 max 5.152 n 7
+cell attn_ds t=256 nh=4 nkv=2 hd=32 run 1: wall 108.388 us device 35.808 us
+cell attn_ds t=256 nh=4 nkv=2 hd=32 run 2: wall 112.144 us device 36.416 us
+cell attn_ds t=256 nh=4 nkv=2 hd=32 run 3: wall 108.156 us device 36.608 us
+cell attn_ds t=256 nh=4 nkv=2 hd=32 run 4: wall 113.987 us device 36.640 us
+cell attn_ds t=256 nh=4 nkv=2 hd=32 run 5: wall 108.497 us device 35.968 us
+cell attn_ds t=256 nh=4 nkv=2 hd=32 run 6: wall 113.936 us device 35.968 us
+cell attn_ds t=256 nh=4 nkv=2 hd=32 run 7: wall 108.236 us device 36.512 us
+SUMMARY attn_ds t=256 nh=4 nkv=2 hd=32 wall mean 110.478 us min 108.156 max 113.987; device mean 36.274 us min 35.808 max 36.640 n 7
+cell attn_dq t=256 nh=4 nkv=2 hd=32 run 1: wall 93.207 us device 20.896 us
+cell attn_dq t=256 nh=4 nkv=2 hd=32 run 2: wall 99.730 us device 20.256 us
+cell attn_dq t=256 nh=4 nkv=2 hd=32 run 3: wall 92.466 us device 20.512 us
+cell attn_dq t=256 nh=4 nkv=2 hd=32 run 4: wall 94.349 us device 20.288 us
+cell attn_dq t=256 nh=4 nkv=2 hd=32 run 5: wall 124.047 us device 20.864 us
+cell attn_dq t=256 nh=4 nkv=2 hd=32 run 6: wall 96.404 us device 20.160 us
+cell attn_dq t=256 nh=4 nkv=2 hd=32 run 7: wall 544.738 us device 21.152 us
+SUMMARY attn_dq t=256 nh=4 nkv=2 hd=32 wall mean 163.563 us min 92.466 max 544.738; device mean 20.590 us min 20.160 max 21.152 n 7
+cell attn_dkdv t=256 nh=4 nkv=2 hd=32 run 1: wall 119.538 us device 42.304 us
+cell attn_dkdv t=256 nh=4 nkv=2 hd=32 run 2: wall 114.517 us device 41.024 us
+cell attn_dkdv t=256 nh=4 nkv=2 hd=32 run 3: wall 115.761 us device 41.952 us
+cell attn_dkdv t=256 nh=4 nkv=2 hd=32 run 4: wall 190.964 us device 42.976 us
+cell attn_dkdv t=256 nh=4 nkv=2 hd=32 run 5: wall 118.597 us device 42.464 us
+cell attn_dkdv t=256 nh=4 nkv=2 hd=32 run 6: wall 117.082 us device 42.432 us
+cell attn_dkdv t=256 nh=4 nkv=2 hd=32 run 7: wall 121.101 us device 41.920 us
+SUMMARY attn_dkdv t=256 nh=4 nkv=2 hd=32 wall mean 128.223 us min 114.517 max 190.964; device mean 42.153 us min 41.024 max 42.976 n 7
+cell attn_bwd_chain t=256 nh=4 nkv=2 hd=32 run 1: wall 224.167 us device 140.608 us
+cell attn_bwd_chain t=256 nh=4 nkv=2 hd=32 run 2: wall 219.979 us device 140.960 us
+cell attn_bwd_chain t=256 nh=4 nkv=2 hd=32 run 3: wall 225.520 us device 140.960 us
+cell attn_bwd_chain t=256 nh=4 nkv=2 hd=32 run 4: wall 216.132 us device 141.888 us
+cell attn_bwd_chain t=256 nh=4 nkv=2 hd=32 run 5: wall 223.786 us device 140.704 us
+cell attn_bwd_chain t=256 nh=4 nkv=2 hd=32 run 6: wall 217.204 us device 141.440 us
+cell attn_bwd_chain t=256 nh=4 nkv=2 hd=32 run 7: wall 219.649 us device 139.968 us
+SUMMARY attn_bwd_chain t=256 nh=4 nkv=2 hd=32 wall mean 220.920 us min 216.132 max 225.520; device mean 140.933 us min 139.968 max 141.888 n 7
+cell attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 run 1: wall 185.364 us device 126.720 us
+cell attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 run 2: wall 180.774 us device 126.464 us
+cell attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 run 3: wall 180.844 us device 126.560 us
+cell attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 run 4: wall 177.929 us device 126.752 us
+cell attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 run 5: wall 177.519 us device 126.720 us
+cell attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 run 6: wall 182.237 us device 127.136 us
+cell attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 run 7: wall 258.433 us device 128.288 us
+SUMMARY attn_rowsum_tiled t=512 nh=4 nkv=2 hd=32 wall mean 191.871 us min 177.519 max 258.433; device mean 126.949 us min 126.464 max 128.288 n 7
+cell attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 run 1: wall 56.447 us device 8.384 us
+cell attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 run 2: wall 58.151 us device 8.416 us
+cell attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 run 3: wall 57.570 us device 7.936 us
+cell attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 run 4: wall 57.729 us device 8.320 us
+cell attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 run 5: wall 59.614 us device 7.936 us
+cell attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 run 6: wall 64.513 us device 8.384 us
+cell attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 run 7: wall 61.617 us device 8.608 us
+SUMMARY attn_rowsum_reduce t=512 nh=4 nkv=2 hd=32 wall mean 59.377 us min 56.447 max 64.513; device mean 8.283 us min 7.936 max 8.608 n 7
+cell attn_ds t=512 nh=4 nkv=2 hd=32 run 1: wall 175.824 us device 123.904 us
+cell attn_ds t=512 nh=4 nkv=2 hd=32 run 2: wall 179.031 us device 124.928 us
+cell attn_ds t=512 nh=4 nkv=2 hd=32 run 3: wall 175.775 us device 123.968 us
+cell attn_ds t=512 nh=4 nkv=2 hd=32 run 4: wall 174.653 us device 123.392 us
+cell attn_ds t=512 nh=4 nkv=2 hd=32 run 5: wall 176.476 us device 124.576 us
+cell attn_ds t=512 nh=4 nkv=2 hd=32 run 6: wall 173.952 us device 123.264 us
+cell attn_ds t=512 nh=4 nkv=2 hd=32 run 7: wall 177.448 us device 124.128 us
+SUMMARY attn_ds t=512 nh=4 nkv=2 hd=32 wall mean 176.166 us min 173.952 max 179.031; device mean 124.023 us min 123.264 max 124.928 n 7
+cell attn_dq t=512 nh=4 nkv=2 hd=32 run 1: wall 122.574 us device 68.096 us
+cell attn_dq t=512 nh=4 nkv=2 hd=32 run 2: wall 123.546 us device 68.576 us
+cell attn_dq t=512 nh=4 nkv=2 hd=32 run 3: wall 125.078 us device 68.384 us
+cell attn_dq t=512 nh=4 nkv=2 hd=32 run 4: wall 122.554 us device 68.160 us
+cell attn_dq t=512 nh=4 nkv=2 hd=32 run 5: wall 121.412 us device 68.352 us
+cell attn_dq t=512 nh=4 nkv=2 hd=32 run 6: wall 121.722 us device 68.192 us
+cell attn_dq t=512 nh=4 nkv=2 hd=32 run 7: wall 197.777 us device 69.984 us
+SUMMARY attn_dq t=512 nh=4 nkv=2 hd=32 wall mean 133.523 us min 121.412 max 197.777; device mean 68.535 us min 68.096 max 69.984 n 7
+cell attn_dkdv t=512 nh=4 nkv=2 hd=32 run 1: wall 262.471 us device 190.304 us
+cell attn_dkdv t=512 nh=4 nkv=2 hd=32 run 2: wall 278.440 us device 189.792 us
+cell attn_dkdv t=512 nh=4 nkv=2 hd=32 run 3: wall 261.348 us device 189.728 us
+cell attn_dkdv t=512 nh=4 nkv=2 hd=32 run 4: wall 253.663 us device 191.584 us
+cell attn_dkdv t=512 nh=4 nkv=2 hd=32 run 5: wall 255.026 us device 190.976 us
+cell attn_dkdv t=512 nh=4 nkv=2 hd=32 run 6: wall 254.123 us device 189.856 us
+cell attn_dkdv t=512 nh=4 nkv=2 hd=32 run 7: wall 249.847 us device 185.408 us
+SUMMARY attn_dkdv t=512 nh=4 nkv=2 hd=32 wall mean 259.274 us min 249.847 max 278.440; device mean 189.664 us min 185.408 max 191.584 n 7
+cell attn_bwd_chain t=512 nh=4 nkv=2 hd=32 run 1: wall 595.515 us device 508.992 us
+cell attn_bwd_chain t=512 nh=4 nkv=2 hd=32 run 2: wall 571.960 us device 505.248 us
+cell attn_bwd_chain t=512 nh=4 nkv=2 hd=32 run 3: wall 575.978 us device 505.216 us
+cell attn_bwd_chain t=512 nh=4 nkv=2 hd=32 run 4: wall 572.380 us device 504.288 us
+cell attn_bwd_chain t=512 nh=4 nkv=2 hd=32 run 5: wall 587.239 us device 513.952 us
+cell attn_bwd_chain t=512 nh=4 nkv=2 hd=32 run 6: wall 589.785 us device 511.744 us
+cell attn_bwd_chain t=512 nh=4 nkv=2 hd=32 run 7: wall 575.527 us device 506.848 us
+SUMMARY attn_bwd_chain t=512 nh=4 nkv=2 hd=32 wall mean 581.198 us min 571.960 max 595.515; device mean 508.041 us min 504.288 max 513.952 n 7
+cell adam_update n=896 run 1: wall 55.435 us device 3.904 us
+cell adam_update n=896 run 2: wall 57.048 us device 3.808 us
+cell adam_update n=896 run 3: wall 56.337 us device 3.712 us
+cell adam_update n=896 run 4: wall 56.096 us device 3.776 us
+cell adam_update n=896 run 5: wall 56.599 us device 4.160 us
+cell adam_update n=896 run 6: wall 56.618 us device 4.096 us
+cell adam_update n=896 run 7: wall 58.631 us device 3.616 us
+SUMMARY adam_update n=896 wall mean 56.681 us min 55.435 max 58.631; device mean 3.867 us min 3.616 max 4.160 n 7
+done: 61 dispatch cells (8 of them the five-dispatch chain) + 1 control, 7 reported runs each
+test gpu_training_dispatch_timings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
