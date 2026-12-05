@@ -37,6 +37,8 @@ enum Admission {
     Admitted(Option<crate::auth::Credential>, bool),
     /// Refused, with this status.
     Refused(StatusCode),
+    /// Refused, with this status and a body that names the reason (the removed deprecated header).
+    RefusedWith(StatusCode, &'static str),
 }
 
 /// The bearer token out of a request's `Authorization` header.
@@ -95,7 +97,11 @@ fn admit(state: &AppState, req: &Request) -> Admission {
         // header. Without a valid tenant, the credential is not usable.
         let new = tenant_header(req, crate::auth::TENANT_HEADER);
         let old = tenant_header(req, crate::auth::DEPRECATED_TENANT_HEADER);
-        return match crate::auth::platform_tenant(new, old) {
+        return match crate::auth::platform_tenant_at(new, old, state.accept_deprecated_tenant_header) {
+            crate::auth::PlatformTenant::OldHeaderRemoved => {
+                tracing::warn!(header = crate::auth::DEPRECATED_TENANT_HEADER, "{}", crate::auth::OLD_HEADER_REMOVED_MESSAGE);
+                Admission::RefusedWith(StatusCode::UNAUTHORIZED, crate::auth::OLD_HEADER_REMOVED_MESSAGE)
+            }
             crate::auth::PlatformTenant::Tenant { tenant, deprecated } => {
                 if deprecated {
                     warn_deprecated_tenant_header();
@@ -144,6 +150,7 @@ fn auth_layer(state: Arc<AppState>) -> impl Fn(BoxHandler) -> BoxHandler + Send 
                         response
                     }
                     Admission::Refused(status) => Response::new(status, Vec::new()),
+                    Admission::RefusedWith(status, reason) => Response::new(status, reason.as_bytes().to_vec()),
                 }
             })
         });
@@ -162,8 +169,11 @@ mod tests {
     /// one stack only.
     #[tokio::test]
     async fn the_servelet_gate_follows_the_tenant_header_table() {
-        for case in GATE_CASES {
-            let state = state_with_platform_token();
+        // the same table twice: inside the window (before 0.12.0) and after the cutoff (from 0.12.0)
+        for (accept_old, when) in [(true, "window"), (false, "after the 0.12.0 cutoff")] {
+          for case in GATE_CASES {
+            let expect = if accept_old { case.expect } else { case.after_cutoff() };
+            let state = state_with_platform_token(accept_old);
             let inner: BoxHandler = Arc::new(|req: Request| {
                 Box::pin(async move {
                     let tenant = req
@@ -182,24 +192,29 @@ mod tests {
             }
             let response = handler(req).await;
             let marker = response.headers().get(crate::auth::DEPRECATION_HEADER).is_some();
-            match case.expect {
+            match expect {
                 Some((tenant, deprecated)) => {
-                    assert_eq!(response.status, StatusCode::OK, "servelet gate, {}", case.name);
-                    assert_eq!(marker, deprecated, "servelet gate deprecation marker, {}", case.name);
-                    assert_eq!(response.body.as_slice(), tenant.as_bytes(), "servelet gate tenant, {}", case.name);
+                    assert_eq!(response.status, StatusCode::OK, "servelet gate ({when}), {}", case.name);
+                    assert_eq!(marker, deprecated, "servelet gate deprecation marker ({when}), {}", case.name);
+                    assert_eq!(response.body.as_slice(), tenant.as_bytes(), "servelet gate tenant ({when}), {}", case.name);
                 }
                 None => {
-                    assert_eq!(response.status, StatusCode::UNAUTHORIZED, "servelet gate, {}", case.name);
-                    assert!(!marker, "a refused request carries no deprecation marker, {}", case.name);
+                    assert_eq!(response.status, StatusCode::UNAUTHORIZED, "servelet gate ({when}), {}", case.name);
+                    assert!(!marker, "a refused request carries no deprecation marker ({when}), {}", case.name);
+                    // after the cutoff a well-formed old header is refused WITH the named reason
+                    if !accept_old && matches!(case.name, "old header only" | "both agree") {
+                        assert_eq!(response.body.as_slice(), crate::auth::OLD_HEADER_REMOVED_MESSAGE.as_bytes(), "servelet gate names the removal ({when}), {}", case.name);
+                    }
                 }
             }
+          }
         }
     }
 
     /// An ordinary API-key request never reads the tenant headers at all.
     #[test]
     fn an_api_key_request_is_not_given_a_tenant_by_a_header() {
-        let state = state_with_platform_token();
+        let state = state_with_platform_token(true);
         let mut req = Request::new(Method::GET, "/api/v1/ping".parse().expect("uri"));
         req.headers_mut().append("authorization", b"Bearer not-the-platform-token".to_vec());
         req.headers_mut().append(crate::auth::TENANT_HEADER, b"tenant-a".to_vec());

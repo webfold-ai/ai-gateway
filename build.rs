@@ -46,6 +46,12 @@ fn main() {
     };
     let sha = if is_sha(&sha) { sha.to_ascii_lowercase() } else { "unknown".to_string() };
     let short: String = if sha == "unknown" { "unknown".to_string() } else { sha.chars().take(12).collect() };
+    // The cargo profile this binary is built with: `release` or `debug`, and its opt-level. The stack refuses to accept
+    // an image whose binary is not `profile release` (the deployed hub was once an unoptimised debug build).
+    let profile = std::env::var("PROFILE").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".to_string());
+    let opt = std::env::var("OPT_LEVEL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".to_string());
+    println!("cargo:rustc-env=HUB_PROFILE={profile}");
+    println!("cargo:rustc-env=HUB_OPT_LEVEL={opt}");
     println!("cargo:rustc-env=HUB_GIT_SHA={sha}");
     println!("cargo:rustc-env=HUB_GIT_SHORT={short}");
     println!("cargo:rustc-env=HUB_GIT_TREE={tree}");
