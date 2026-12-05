@@ -67,7 +67,8 @@ past 0.12.0 while the deprecated-header branch still exists, so the version cann
 
 `build.rs` stamps the source commit and the cargo profile into the binary: `hub --version` prints
 `hub <version> commit <sha> (<short>) profile <release|debug> opt-level <n>`, plus
-` [uncommitted tree]` when the worktree was dirty and ` [tree state unknown]` when it could not tell; the commit is the text `unknown`
+` [uncommitted tree]` when the worktree was dirty (any `git status --porcelain` line counts: an edited tracked file, but also an untracked
+file such as an uncommitted `Cargo.lock`) and ` [tree state unknown]` when it could not tell; the commit is the text `unknown`
 when there is no git and no build argument, never empty. The deployed stack accepts an image only when this line says a full commit sha,
 `profile release`, an optimised `opt-level` (1, 2, 3, s or z) and no bracketed marker (the webfold-saas-api stack's `accept-image.sh`
 reads the line FROM the image); a debug build is refused. A Docker build context has no `.git`: pass

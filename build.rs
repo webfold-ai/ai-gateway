@@ -25,7 +25,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=HUB_GIT_DIRTY");
     // Re-evaluate the stamp on EVERY build. Watching only .git/HEAD and .git/index left a stale "clean" stamp behind when a tracked
     // file was edited afterwards (the dirty marker never appeared). A path that does not exist is always considered changed, so cargo
-    // runs this script each time; the hub crate is only recompiled when the stamp it emits actually differs.
+    // runs this script each time. THE COST, stated plainly: every `cargo build`, `cargo test` and `cargo check` in this source tree then
+    // recompiles hub_lib and the binary even when nothing changed (cargo rebuilds the package whenever its build script re-runs; the
+    // dependencies are not rebuilt). Docker and CI builds start from a fresh tree anyway.
     println!("cargo:rerun-if-changed=.hub-stamp-always-rerun");
 
     let from_env = std::env::var("HUB_GIT_SHA").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
