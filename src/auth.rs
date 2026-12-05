@@ -101,6 +101,48 @@ pub fn valid_platform_tenant(tenant: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 }
 
+/// The verified-tenant header the trusted platform proxy sends with its bearer.
+pub const TENANT_HEADER: &str = "x-webfold-tenant";
+/// The previous name of [`TENANT_HEADER`], accepted for ONE release and marked deprecated (response header
+/// [`DEPRECATION_HEADER`] on the axum gate, a once-per-process warning on the servelet gate), then removed.
+pub const DEPRECATED_TENANT_HEADER: &str = "x-ptyktos-tenant";
+/// Set on a response when the caller used the deprecated tenant header.
+pub const DEPRECATION_HEADER: &str = "x-webfold-deprecation";
+pub const DEPRECATION_NOTICE: &str =
+    "x-ptyktos-tenant is deprecated: send x-webfold-tenant; the old name is accepted for one release";
+
+/// What the two tenant headers (new, old) mean together. The transition rule is deliberately strict:
+/// a missing or invalid value, or two headers that disagree, never selects a tenant.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PlatformTenant {
+    /// Neither header was present (or both were blank).
+    Missing,
+    /// A header was present but is not a valid tenant value.
+    Invalid,
+    /// Both headers were present and named different tenants: refused, never resolved to either.
+    Conflict,
+    /// The tenant, and whether it came ONLY from the deprecated header.
+    Tenant { tenant: String, deprecated: bool },
+}
+
+/// Resolve the tenant from the new and the old header values (already read from the request).
+pub fn platform_tenant_from(new: Option<&str>, old: Option<&str>) -> PlatformTenant {
+    fn clean(v: Option<&str>) -> Option<&str> {
+        v.map(str::trim).filter(|t| !t.is_empty())
+    }
+    match (clean(new), clean(old)) {
+        (None, None) => PlatformTenant::Missing,
+        (Some(n), None) if valid_platform_tenant(n) => PlatformTenant::Tenant { tenant: n.to_string(), deprecated: false },
+        (None, Some(o)) if valid_platform_tenant(o) => PlatformTenant::Tenant { tenant: o.to_string(), deprecated: true },
+        (Some(n), Some(o)) if n != o => {
+            if valid_platform_tenant(n) && valid_platform_tenant(o) { PlatformTenant::Conflict } else { PlatformTenant::Invalid }
+        }
+        // both present and equal: the new header is in use, nothing deprecated
+        (Some(n), Some(_)) if valid_platform_tenant(n) => PlatformTenant::Tenant { tenant: n.to_string(), deprecated: false },
+        _ => PlatformTenant::Invalid,
+    }
+}
+
 /// Hex-encode a 32-byte HMAC tag. Lowercase, no separator. Matches the format produced
 /// by `kleis_sha256::hex` and `secrets::SecretString`'s debug printer.
 fn hex_lower(bytes: &[u8]) -> String {
@@ -208,8 +250,9 @@ pub struct AuthedCredential(pub Credential);
 /// * `API_KEY_SERVER_SECRET` + the YAML `api_keys` table: a raw key is HMAC-resolved
 ///   to its configured tenant and optional model allowlist.
 /// * `AI_GATEWAY_PLATFORM_TOKEN`: the trusted platform proxy presents this private
-///   bearer and the verified tenant in `x-ptyktos-tenant`. The tenant is accepted only
-///   for this mode; it is never trusted from an ordinary API-key request.
+///   bearer and the verified tenant in `x-webfold-tenant` (the previous name `x-ptyktos-tenant`
+///   is still accepted for ONE release and marked deprecated; if both are sent they must agree).
+///   The tenant is accepted only for this mode; it is never trusted from an ordinary API-key request.
 ///
 /// Both modes fail closed. `/health`, `/metrics`, and `/api-docs/openapi.json` remain
 /// operator surfaces and bypass authentication.
@@ -223,20 +266,20 @@ pub async fn auth_middleware(
     }
 
     let raw_key = bearer_from_headers(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let mut deprecated_tenant_header = false;
     let credential = if state
         .platform_token
         .as_deref()
         .is_some_and(|expected| ct_eq_hex(expected, raw_key))
     {
-        let tenant = request
-            .headers()
-            .get("x-ptyktos-tenant")
-            .and_then(|value| value.to_str().ok())
-            .map(str::trim)
-            .filter(|tenant| valid_platform_tenant(tenant))
-            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok());
+        let (tenant, deprecated) = match platform_tenant_from(header(TENANT_HEADER), header(DEPRECATED_TENANT_HEADER)) {
+            PlatformTenant::Tenant { tenant, deprecated } => (tenant, deprecated),
+            _ => return Err(StatusCode::UNAUTHORIZED),
+        };
+        deprecated_tenant_header = deprecated;
         Credential {
-            tenant_id: tenant.to_string(),
+            tenant_id: tenant,
             allowed_models: None,
         }
     } else {
@@ -252,7 +295,15 @@ pub async fn auth_middleware(
     request
         .extensions_mut()
         .insert(AuthedCredential(credential));
-    Ok(next.run(request).await)
+    let mut response = next.run(request).await;
+    if deprecated_tenant_header {
+        tracing::warn!(header = DEPRECATED_TENANT_HEADER, "deprecated tenant header used; send {TENANT_HEADER}");
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static(DEPRECATION_HEADER),
+            axum::http::HeaderValue::from_static(DEPRECATION_NOTICE),
+        );
+    }
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -356,5 +407,50 @@ mod tests {
             .resolve(&raw_key, server_secret)
             .expect("uppercase digest still matches");
         assert_eq!(cred.tenant_id, "tenant-a");
+    }
+
+    #[test]
+    fn the_new_tenant_header_alone_selects_the_tenant_without_a_deprecation() {
+        assert_eq!(
+            platform_tenant_from(Some("tenant-a"), None),
+            PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: false }
+        );
+    }
+
+    #[test]
+    fn the_old_tenant_header_alone_still_works_and_is_marked_deprecated() {
+        assert_eq!(
+            platform_tenant_from(None, Some("tenant-a")),
+            PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: true }
+        );
+    }
+
+    #[test]
+    fn both_headers_that_agree_use_the_new_one_without_a_deprecation() {
+        assert_eq!(
+            platform_tenant_from(Some(" tenant-a "), Some("tenant-a")),
+            PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: false }
+        );
+    }
+
+    #[test]
+    fn both_headers_that_disagree_are_refused_and_resolve_to_neither_tenant() {
+        assert_eq!(platform_tenant_from(Some("tenant-a"), Some("tenant-b")), PlatformTenant::Conflict);
+        assert_eq!(platform_tenant_from(Some("tenant-b"), Some("tenant-a")), PlatformTenant::Conflict);
+    }
+
+    #[test]
+    fn neither_header_or_a_blank_one_selects_nothing() {
+        assert_eq!(platform_tenant_from(None, None), PlatformTenant::Missing);
+        assert_eq!(platform_tenant_from(Some("  "), Some("")), PlatformTenant::Missing);
+    }
+
+    #[test]
+    fn an_invalid_value_in_either_header_is_refused() {
+        assert_eq!(platform_tenant_from(Some("bad tenant"), None), PlatformTenant::Invalid);
+        assert_eq!(platform_tenant_from(None, Some("tenant/other")), PlatformTenant::Invalid);
+        assert_eq!(platform_tenant_from(Some("tenant-a"), Some("bad tenant")), PlatformTenant::Invalid);
+        // an invalid new header is not rescued by a valid old one
+        assert_eq!(platform_tenant_from(Some("bad tenant"), Some("tenant-a")), PlatformTenant::Invalid);
     }
 }

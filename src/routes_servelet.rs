@@ -16,7 +16,8 @@
 //!   behind the API key),
 //! * a request under `/api/v1` with no `Bearer` credential is refused with 401,
 //! * the platform proxy's private bearer is accepted only together with a valid
-//!   `x-ptyktos-tenant` header,
+//!   `x-webfold-tenant` header (the previous name `x-ptyktos-tenant` is accepted for one release, with a
+//!   once-per-process warning; two headers that disagree are refused),
 //! * any other credential is looked up in the API-key table, and an unknown key is 401.
 
 use crate::state::AppState;
@@ -44,14 +45,21 @@ fn bearer_from_headers(req: &Request) -> Option<String> {
     Some(value[prefix.len()..].to_string())
 }
 
-/// The tenant header, trimmed.
-fn tenant_header(req: &Request) -> Option<String> {
-    req.headers()
-        .get("x-ptyktos-tenant")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
+/// A header value as text (not trimmed: `platform_tenant_from` does that).
+fn header_text(req: &Request, name: &str) -> Option<String> {
+    req.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string)
+}
+
+/// Warn once per process that a caller still uses the deprecated tenant header.
+fn warn_deprecated_tenant_header() {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::warn!(
+            header = crate::auth::DEPRECATED_TENANT_HEADER,
+            "deprecated tenant header used; send {}",
+            crate::auth::TENANT_HEADER
+        );
+    }
 }
 
 /// Constant-time comparison of two hex strings.
@@ -79,8 +87,13 @@ fn admit(state: &AppState, req: &Request) -> Admission {
     {
         // The trusted platform proxy presents its private bearer WITH a verified tenant
         // header. Without a valid tenant, the credential is not usable.
-        return match tenant_header(req) {
-            Some(tenant) if crate::auth::valid_platform_tenant(&tenant) => {
+        let new = header_text(req, crate::auth::TENANT_HEADER);
+        let old = header_text(req, crate::auth::DEPRECATED_TENANT_HEADER);
+        return match crate::auth::platform_tenant_from(new.as_deref(), old.as_deref()) {
+            crate::auth::PlatformTenant::Tenant { tenant, deprecated } => {
+                if deprecated {
+                    warn_deprecated_tenant_header();
+                }
                 Admission::Admitted(Some(crate::auth::Credential {
                     tenant_id: tenant,
                     allowed_models: None,
