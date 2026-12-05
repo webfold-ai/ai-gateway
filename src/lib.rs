@@ -17,6 +17,8 @@ pub mod state;
 pub mod types;
 pub mod wire;
 
+pub mod version;
+
 pub use axum;
 pub use reqwest;
 pub use serde;

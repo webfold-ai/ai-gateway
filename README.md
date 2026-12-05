@@ -40,3 +40,25 @@ This code began as a copy of the Traceloop Hub gateway (https://github.com/trace
 ## Security contact
 
 There is no `SECURITY.md` in this repository yet. Report vulnerabilities privately to the repository owners by opening a private security advisory on GitHub or contacting the repository owners directly. Do not publish details before a fix exists.
+
+## Tenant header window (platform-token mode)
+
+The trusted platform proxy presents `AI_GATEWAY_PLATFORM_TOKEN` as the bearer together with a verified tenant header.
+
+| release | `x-webfold-tenant` | `x-ptyktos-tenant` |
+|---|---|---|
+| 0.10.x and 0.11.x | accepted | accepted, marked deprecated: response header `x-webfold-deprecation` (both gates), plus one warning per process on the servelet gate |
+| 0.12.0 and later | required | refused |
+
+Both headers sent must name the same tenant; if they differ the request is 401 (never resolved to either). A tenant header that is not
+readable text (not UTF-8 / not visible ASCII), a blank one, an invalid tenant value, or the same header sent twice with different values
+is refused (401), also when the other header is valid. The rule lives in one function (`auth::platform_tenant`) used by both gates (the
+axum middleware and the servelet gate); both are tested against the same case table (`auth::tests::GATE_CASES`).
+
+## Build stamp
+
+`build.rs` stamps the source commit into the binary: `hub --version` prints `hub <version> commit <sha> (<short>)`, plus
+` [uncommitted tree]` when the worktree was dirty and ` [tree state unknown]` when it could not tell; the commit is the text `unknown`
+when there is no git and no build argument, never empty. A Docker build context has no `.git`: pass
+`--build-arg HUB_GIT_SHA=<sha>` (and `HUB_GIT_DIRTY=1` if the tree is dirty; without it the state is `unknown`). `/health` stays
+unauthenticated and reports no version.
