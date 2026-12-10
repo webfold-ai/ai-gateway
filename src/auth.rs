@@ -347,14 +347,17 @@ pub struct AuthedCredential(pub Credential);
 ///   is still accepted for ONE release and marked deprecated; if both are sent they must agree).
 ///   The tenant is accepted only for this mode; it is never trusted from an ordinary API-key request.
 ///
-/// Both modes fail closed. `/health`, `/metrics`, and `/api-docs/openapi.json` remain
-/// operator surfaces and bypass authentication.
+/// Both modes fail closed. `/health` and `/api-docs/openapi.json` remain operator
+/// surfaces and bypass authentication. `/metrics` does NOT: its Prometheus body carries
+/// per-endpoint request labels (an endpoint-existence oracle) and every tenant's traffic
+/// counters, so it is guarded exactly like `/api/v1`.
 pub async fn auth_middleware(
     State(state): State<Arc<AppState>>,
     mut request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    if !request.uri().path().starts_with("/api/v1") {
+    let path = request.uri().path();
+    if !(path.starts_with("/api/v1") || path == "/metrics") {
         return Ok(next.run(request).await);
     }
 

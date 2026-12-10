@@ -12,8 +12,9 @@
 //!
 //! The rule the layer enforces is the same rule the axum layer enforces:
 //!
-//! * a path outside `/api/v1` is admitted without a credential (the operator surface is not
-//!   behind the API key),
+//! * a path outside `/api/v1` and `/metrics` is admitted without a credential (`/health` and
+//!   `/api-docs/openapi.json` are the operator surface; `/metrics` is NOT one - its body lists
+//!   internal endpoint labels and cross-tenant counters, so it is guarded exactly like `/api/v1`),
 //! * a request under `/api/v1` with no `Bearer` credential is refused with 401,
 //! * the platform proxy's private bearer is accepted only together with a valid
 //!   `x-webfold-tenant` header (the previous name `x-ptyktos-tenant` is accepted through 0.11.x, marked
@@ -84,7 +85,8 @@ fn ct_eq_hex(a: &str, b: &str) -> bool {
 
 /// The gate: one request in, one decision out.
 fn admit(state: &AppState, req: &Request) -> Admission {
-    if !req.uri().path().starts_with("/api/v1") {
+    let path = req.uri().path();
+    if !(path.starts_with("/api/v1") || path == "/metrics") {
         return Admission::Admitted(None, false);
     }
     let Some(raw_key) = bearer_from_headers(req) else {

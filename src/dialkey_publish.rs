@@ -11,7 +11,8 @@
 //! The publish call carries a vec of `ServiceRecord`s — endpoints other
 //! dialkey clients should hit. Today we publish:
 //!
-//! - `/metrics` (auth-gated by `x-ai-gateway-secret`, see `routes.rs`)
+//! - `/metrics` (auth-gated by the same credentials as `/api/v1`: the platform
+//!   bearer + verified tenant header, or a configured API key, see `auth.rs`)
 //! - `/health` (operator surface, no auth)
 //! - `/api/v1/chat/completions` (auth-gated; the doc record lets
 //!   fleet-daemon probes know the gateway's reachable)

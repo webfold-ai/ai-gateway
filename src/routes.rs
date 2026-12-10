@@ -58,8 +58,9 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             get(|| async { Json(crate::openapi::get_openapi_spec()) }),
         )
         // Phase 2.1 (RFC 0023): API key auth middleware. Path-scoped inside the
-        // middleware itself — `/api/v1/*` requires auth, the operator surfaces
-        // (`/health`, `/metrics`, `/api-docs/openapi.json`) bypass it.
+        // middleware itself — `/api/v1/*` and `/metrics` require auth, the operator
+        // surfaces (`/health`, `/api-docs/openapi.json`) bypass it. `/metrics` is not an
+        // operator surface: it lists internal endpoint labels and cross-tenant counters.
         .route_layer(from_fn_with_state(state.clone(), auth_middleware))
         .layer(prometheus_layer)
         .with_state(state)
