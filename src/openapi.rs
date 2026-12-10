@@ -140,8 +140,10 @@ pub async fn health_handler() -> &'static str {
 #[utoipa::path(
     get,
     path = "/metrics",
+    description = "Prometheus metrics. Not anonymous: requires the same credentials as /api/v1 - the platform bearer plus the verified tenant header, or a configured API key.",
     responses(
         (status = 200, description = "Prometheus metrics", body = String),
+        (status = 401, description = "Missing or invalid credentials"),
     ),
     tag = "Health"
 )]

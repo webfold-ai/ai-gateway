@@ -211,3 +211,52 @@ async fn no_configuration_answers_identically_on_both_stacks() {
         );
     }
 }
+
+/// `/metrics` is not an anonymous operator surface on the servelet stack either. The gate must
+/// refuse it without a credential, the refusal must carry no metric names or endpoint labels
+/// (a 401 *with* the rendered body would still be the leak), and the authenticated platform
+/// caller must still read it.
+#[tokio::test]
+async fn metrics_is_gated_on_the_servelet_surface() {
+    let mut state = AppState::new(test_config()).expect("state");
+    state.platform_token = Some("servelet-metrics-platform-token".to_string());
+    let state = Arc::new(state);
+    let router = create_servelet_router(Arc::clone(&state));
+
+    let (status, body) = servelet_answer(&router, "GET", "/metrics", "").await;
+    assert_eq!(
+        status, 401,
+        "anonymous GET /metrics must be refused on the servelet surface"
+    );
+    let text = String::from_utf8_lossy(&body);
+    for marker in [
+        "traceloop_hub",
+        "/api/v1/keys",
+        "/api/v1/config",
+        "http_requests_total",
+    ] {
+        assert!(
+            !text.contains(marker),
+            "the refusal body leaks {marker}: {text}"
+        );
+    }
+
+    // The authenticated platform caller: the private bearer plus the verified tenant header.
+    let mut request = servelet_core::Request::new(
+        servelet_core::Method::GET,
+        "/metrics".parse::<servelet_core::Uri>().expect("uri"),
+    );
+    request.headers_mut().append(
+        "authorization",
+        b"Bearer servelet-metrics-platform-token".to_vec(),
+    );
+    request
+        .headers_mut()
+        .append("x-webfold-tenant", b"tenant-a".to_vec());
+    let response = router.handle(request).await;
+    assert_eq!(
+        response.status().as_u16(),
+        200,
+        "the authenticated platform caller must still read /metrics"
+    );
+}
