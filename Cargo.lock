@@ -472,6 +472,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b281d307588d634de920874890732659e2e7672f72b5e10e81badc1a8a83621e"
 dependencies = [
  "aws-lc-sys",
+ "untrusted 0.7.1",
  "zeroize",
 ]
 
@@ -1703,7 +1704,7 @@ dependencies = [
  "ed25519-compact",
  "futures-util",
  "hashtrinity 0.1.0 (git+https://github.com/Ptyktos/hashtrinity?rev=2c36b995c82c073c71df7c28b14c62665d62cbf0)",
- "kleis 0.1.0 (git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16)",
+ "kleis",
  "operately-sdk",
  "oxc",
  "ptyktos-redact",
@@ -1719,7 +1720,7 @@ dependencies = [
  "telos-policy 0.1.0 (git+https://github.com/Ptyktos/telos?rev=e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d)",
  "thiserror 2.0.20",
  "tokio",
- "transport",
+ "transport 0.1.0",
 ]
 
 [[package]]
@@ -3403,7 +3404,7 @@ dependencies = [
  "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d)",
  "reqwest 0.12.28",
  "reqwest-streams",
- "sangsec 0.1.0 (git+https://github.com/webfold-ai/talon?rev=8311a50766eb397042cd0bde9c157182f7738b5a)",
+ "sangsec",
  "sentryfold",
  "serde",
  "serde_json",
@@ -3423,7 +3424,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
- "transport",
+ "transport 0.1.0",
  "utoipa 5.5.0",
  "utoipa-scalar",
  "utoipa-swagger-ui",
@@ -4159,14 +4160,6 @@ dependencies = [
 [[package]]
 name = "kleis"
 version = "0.1.0"
-source = "git+https://github.com/webfold-ai/iotadb?tag=v0.3.1#c6813d716f24557fb320775e2380622d335ab74d"
-dependencies = [
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "kleis"
-version = "0.1.0"
 source = "git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
 
 [[package]]
@@ -4438,18 +4431,6 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "memoryfold"
-version = "0.1.0"
-source = "git+https://gitlab.tas.twn.network/twn/ptyktos/memoryfold.git?rev=9c5aabea98d17f69da0d137c429b3e848859a4cd#9c5aabea98d17f69da0d137c429b3e848859a4cd"
-dependencies = [
- "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
- "kleis 0.1.0 (git+https://github.com/webfold-ai/iotadb?tag=v0.3.1)",
- "pii-core 0.1.0 (git+https://github.com/sanguinehost/pii-svc.git)",
- "sangsec 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?branch=main)",
- "serde_json",
-]
 
 [[package]]
 name = "metrics"
@@ -5708,17 +5689,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pii-core"
-version = "0.1.0"
-source = "git+https://github.com/sanguinehost/pii-svc.git#49f780ea3b8b8ec1bd5c863030656228fe9f748c"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
- "tracing",
-]
-
-[[package]]
 name = "pin-project"
 version = "1.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6694,7 +6664,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted",
+ "untrusted 0.9.0",
  "windows-sys 0.52.0",
 ]
 
@@ -7061,7 +7031,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b6275d1ee7a1cd780b64aca7726599a1dbc893b1e64144529e55c3c2f745765"
 dependencies = [
  "ring",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -7072,7 +7042,7 @@ checksum = "64ca1bc8749bd4cf37b5ce386cc146580777b4e8572c7b97baf22c83f444bee9"
 dependencies = [
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -7084,7 +7054,7 @@ dependencies = [
  "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -7121,24 +7091,6 @@ dependencies = [
 name = "sangdb-log"
 version = "0.1.0"
 source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
-
-[[package]]
-name = "sangsec"
-version = "0.1.0"
-source = "git+https://gitlab.tas.twn.network/twn/ptyktos/sangsec.git?branch=main#8311a50766eb397042cd0bde9c157182f7738b5a"
-dependencies = [
- "anyhow",
- "bytes 1.12.1",
- "hashtrinity 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git?branch=main)",
- "hex",
- "modelfold 0.1.0 (git+https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git?branch=main)",
- "regex",
- "serde",
- "serde_json",
- "tim",
- "tracing",
- "tracing-subscriber",
-]
 
 [[package]]
 name = "sangsec"
@@ -7221,7 +7173,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da046153aa2352493d6cb7da4b6e5c0c057d8a1d0a9aa8560baffdd945acd414"
 dependencies = [
  "ring",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -7298,7 +7250,7 @@ name = "sentryfold"
 version = "0.1.0"
 source = "git+https://github.com/webfold-ai/terredactal?rev=b9ec6403f0b2a8a18a170f82af8bee12bfb35b55#b9ec6403f0b2a8a18a170f82af8bee12bfb35b55"
 dependencies = [
- "pii-core 0.1.0 (git+https://github.com/webfold-ai/terredactal?rev=b9ec6403f0b2a8a18a170f82af8bee12bfb35b55)",
+ "pii-core",
 ]
 
 [[package]]
@@ -8619,23 +8571,24 @@ source = "git+https://github.com/Ptyktos/conduit#db542e67663477b64c33212ff12c98b
 [[package]]
 name = "telos-client"
 version = "0.1.0"
-source = "git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
+source = "git+https://github.com/webfold-ai/telos.git?tag=v0.1.1#da069f1e47761ea0d882a9da21e60aa900e4ea2a"
 dependencies = [
- "memoryfold",
- "telos-policy 0.1.0 (git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7)",
+ "telos-policy 0.1.0 (git+https://github.com/webfold-ai/telos.git?tag=v0.1.1)",
  "telos-receipt",
 ]
 
 [[package]]
 name = "telos-policy"
 version = "0.1.0"
-source = "git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
+source = "git+https://github.com/webfold-ai/telos.git?tag=v0.1.1#da069f1e47761ea0d882a9da21e60aa900e4ea2a"
 dependencies = [
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=85b404b8dc89903c5c588a2cd1d10bfa5b9e64bc)",
  "cedar-policy",
  "rust_decimal",
  "serde",
  "serde_json",
  "tokio",
+ "transport 0.4.0",
  "zen-engine",
 ]
 
@@ -8655,10 +8608,9 @@ dependencies = [
 [[package]]
 name = "telos-receipt"
 version = "0.1.0"
-source = "git+https://github.com/webfold-ai/telos.git?rev=33a8aea913733a9f6a6d0064fb4c3ab52746f9d7#33a8aea913733a9f6a6d0064fb4c3ab52746f9d7"
+source = "git+https://github.com/webfold-ai/telos.git?tag=v0.1.1#da069f1e47761ea0d882a9da21e60aa900e4ea2a"
 dependencies = [
  "hex",
- "memoryfold",
  "serde",
  "serde_json",
  "sha3",
@@ -9242,6 +9194,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "transport"
+version = "0.4.0"
+source = "git+https://github.com/webfold-ai/transport?rev=74e3ce1beb2988cb4ddf20c20a501e73e83bd9e4#74e3ce1beb2988cb4ddf20c20a501e73e83bd9e4"
+dependencies = [
+ "apeiron 0.1.0 (git+https://github.com/webfold-ai/apeiron?rev=1c3d4a1da565cde409f6f3cb343086aa6853eb9c)",
+ "aws-lc-rs",
+ "bytes 1.12.1",
+ "flate2",
+ "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d)",
+ "rustls 0.23.46",
+ "rustls-native-certs 0.8.4",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls 0.26.5",
+ "tracing",
+]
+
+[[package]]
 name = "triomphe"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9381,6 +9353,12 @@ name = "unsafe-libyaml"
 version = "0.2.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
+
+[[package]]
+name = "untrusted"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
 
 [[package]]
 name = "untrusted"
@@ -10396,3 +10374,8 @@ dependencies = [
  "log",
  "simd-adler32",
 ]
+
+[[patch.unused]]
+name = "kleis"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/iotadb?tag=v0.3.1#c6813d716f24557fb320775e2380622d335ab74d"

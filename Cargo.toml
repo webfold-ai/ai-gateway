@@ -72,9 +72,10 @@ regex = "1"
 
 # Policy/spend-gate: real Cedar + GoRules ZEN authorization, margin's own
 # ruleset when built via TelosEngine::from_repo(margin_repo_root).
-# Pinned to the independent telos repo at its current main HEAD -- not a floating
-# branch, so `cargo update -p telos-client` is the only thing that can move this.
-telos-client = { git = "https://github.com/webfold-ai/telos.git", rev = "33a8aea913733a9f6a6d0064fb4c3ab52746f9d7", package = "telos-client" }
+# Pinned to the independent telos repo by its annotated semver tag (Orca item 313):
+# public repositories are consumed by tag, never by commit, so a history rewrite
+# cannot leave this a dead rev. `cargo update -p telos-client` is the only thing that moves it.
+telos-client = { git = "https://github.com/webfold-ai/telos.git", tag = "v0.1.1", package = "telos-client" }
 
 # apeiron: `Table`, `Monoid`, `Regen` (the pipelines' maps and the countlm/boost folds) and the crypto helpers
 # (`sha256`, `hmac_sha256`, `rand_bytes`). wirefold: the `Error` type and the `codec` (`compress`/`decompress`).
