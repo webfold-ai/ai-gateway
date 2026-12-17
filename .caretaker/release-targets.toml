@@ -1,0 +1,6 @@
+[[target]]
+kind = "image"
+registry = "private"
+registry_name = "freighter"
+api = "oci"
+repository = "traceloop/hub"
