@@ -338,21 +338,33 @@ fn trace_and_stream(
 ) -> impl Stream<Item = Result<Event, axum::Error>> {
     stream! {
         let mut stream = stream;
+        // A provider splits text at arbitrary offsets, so a per-chunk pass would leave a token
+        // that straddles two chunks intact. The redactor holds a window back, and this loop
+        // emits one chunk behind so the last chunk can drain the window before it is sent.
+        let mut redactor = crate::redact::StreamRedactor::new();
+        let mut pending: Option<ChatCompletionChunk> = None;
         while let Some(result) = stream.next().await {
-            yield match result {
+            match result {
                 Ok(mut chunk) => {
-                    // The client and the trace accumulator both see the redacted chunk.
-                    crate::redact::redact_chunk(&mut chunk);
-                    tracer.log_chunk(&chunk);
-                    Event::default().json_data(chunk)
+                    redactor.push_chunk(&mut chunk);
+                    if let Some(previous) = pending.take() {
+                        tracer.log_chunk(&previous);
+                        yield Event::default().json_data(previous);
+                    }
+                    pending = Some(chunk);
                 }
                 Err(e) => {
                     let message = crate::redact::redact(&format!("{e:?}"));
                     crate::log_stderr!("Error in stream: {message}");
                     tracer.log_error(message);
-                    Err(axum::Error::new(e))
+                    yield Err(axum::Error::new(e));
                 }
-            };
+            }
+        }
+        if let Some(mut last) = pending {
+            redactor.finish_chunk(&mut last);
+            tracer.log_chunk(&last);
+            yield Event::default().json_data(last);
         }
         tracer.streaming_end();
     }
@@ -732,9 +744,11 @@ pub async fn completions(
             // Set vendor now that we know which model/provider we're using
             tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
 
-            let response = model.completions(payload.clone()).await.inspect_err(|e| {
+            let mut response = model.completions(payload.clone()).await.inspect_err(|e| {
                 crate::log_stderr!("Completion error for model {model_key}: {e:?}");
             })?;
+            // Seam B: the legacy completions response is a client-visible body like any other.
+            crate::redact::redact_completion_response(&mut response);
             tracer.log_success(&response);
             let mut resp = Json(response).into_response();
             inject_provider_header(&mut resp, &model.provider.r#type());

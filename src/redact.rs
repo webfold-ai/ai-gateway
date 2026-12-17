@@ -22,7 +22,6 @@
 use std::io::{self, Write};
 
 use axum::http::HeaderMap;
-use pii_core::Span;
 use serde_json::Value;
 
 use crate::models::chat::{ChatCompletion, ChatCompletionRequest};
@@ -33,91 +32,47 @@ use crate::models::streaming::ChatCompletionChunk;
 use crate::models::tool_calls::ChatMessageToolCall;
 use crate::models::tool_definition::ToolDefinition;
 
+mod credential;
+mod detector;
+mod dsn;
+mod entropy;
+mod placeholder;
+mod region;
+
 /// What every detected credential is replaced with.
 pub const MARKER: &str = "[REDACTED]";
 
-/// The entity classes that name a credential, not PII.
-///
-/// pii-core also reports e-mail, phone, IP, card and URL spans; redacting those at this seam
-/// would destroy ordinary gateway traffic (every link becomes `[URL]`) and is not what the
-/// rule is about: no *credential* reaches the model, a trace or a log. A credential inside a
-/// URL is still caught, because pii-core reports the userinfo password as `SECRET`.
-const CREDENTIAL_CLASSES: &[&str] = &["API_KEY", "JWT", "PRIVATE_KEY", "SECRET"];
-
-/// One detector span, kept only when it is a credential, relabelled to [`MARKER`] and - for a
-/// userinfo password - widened to the whole userinfo so `scheme://user:pass@host` becomes
-/// `scheme://[REDACTED]@host` rather than leaving the user name in place.
-fn normalise(input: &str, span: Span) -> Option<Span> {
-    if span.entity_type == "URL" {
-        return url_userinfo(input, &span);
-    }
-    if !CREDENTIAL_CLASSES.contains(&span.entity_type.as_ref()) {
-        return None;
-    }
-    let mut start = span.start;
-    if span.entity_type == "SECRET"
-        && let Some(before) = input.get(..span.start)
-        && let Some(scheme) = before.rfind("://")
-    {
-        let userinfo = &before[scheme + 3..];
-        if !userinfo.is_empty() && !userinfo.contains(['/', '@', ' ', '\t', '\n', '\r']) {
-            start = scheme + 3;
-        }
-    }
-    Some(Span::owned(
-        "REDACTED".to_string(),
-        start,
-        span.end,
-        span.score,
-    ))
-}
-
-/// The URL-userinfo rule: `scheme://user:secret@host` keeps the scheme and the host and loses
-/// the userinfo. A plain `scheme://user@host` (no password) and a documented placeholder
-/// (`scheme://user:<password>@host`, `scheme://:${TOKEN}@host`) are left alone.
-///
-/// This runs on the detector's `URL` span because the detector reports the URL as one span and
-/// never reaches the `:` inside it - which is exactly the case where a credential would
-/// otherwise survive a filter that keeps only credential classes.
-fn url_userinfo(input: &str, span: &Span) -> Option<Span> {
-    let url = input.get(span.start..span.end)?;
-    let scheme = url.find("://")?;
-    let rest = &url[scheme + 3..];
-    let at = rest.find('@')?;
-    let userinfo = &rest[..at];
-    let (_, password) = userinfo.split_once(':')?;
-    if password.is_empty()
-        || password.starts_with('<')
-        || password.starts_with('$')
-        || password.starts_with("${")
-    {
-        return None;
-    }
-    Some(Span::owned(
-        "REDACTED".to_string(),
-        span.start + scheme + 3,
-        span.start + scheme + 3 + at,
-        1.0,
-    ))
+/// Which rule flagged a replacement. Ordered so a tie between two rules over the same span
+/// resolves the same way every run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Category {
+    /// Shannon entropy over long tokens (the core's layer 1).
+    Entropy,
+    /// terredactal's detector, the Bearer rule or the URL-userinfo rule.
+    Detector,
+    /// An explicit `Bearer <opaque>` header value.
+    Bearer,
+    /// A connection string / DSN (the core's layer 5).
+    ConnectionString,
+    /// A bounded credential key/value pair (the core's layer 6).
+    CredentialValue,
 }
 
 /// The one redaction function: every seam in this crate calls this.
 ///
-/// Never panics and never grows a string: spans that are not char boundaries are dropped by
-/// [`pii_core::merge_spans`] and [`pii_core::apply`].
+/// It runs the shared core's entropy, credential-value and connection-string layers (ported
+/// from telos `conduit/redact` with their own tests) plus terredactal's detector, the Bearer
+/// rule and the URL-userinfo rule, merges overlapping spans, and splices [`MARKER`] once per
+/// merged span. Never panics: spans that are not char boundaries are dropped, not sliced.
 pub fn redact(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
-    let spans: Vec<Span> = pii_core::detect::scan(input)
-        .into_iter()
-        .filter_map(|span| normalise(input, span))
-        .collect();
-    if spans.is_empty() {
-        return input.to_string();
-    }
-    let merged = pii_core::merge_spans(spans, input.len());
-    pii_core::apply(input, &merged)
+    let mut regions = entropy::detect(input);
+    regions.extend(credential::detect(input));
+    regions.extend(dsn::detect(input));
+    regions.extend(detector::detect(input));
+    region::apply(input, regions, MARKER).0
 }
 
 /// Redact every string leaf of a JSON value, keeping the structure and the field names.
@@ -130,6 +85,17 @@ pub fn redact_json(value: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(redact_json),
         Value::Object(fields) => {
             for (key, child) in fields.iter_mut() {
+                // A link field is the record itself: the entropy layer would eat its path
+                // segments and signed parameters, so only embedded credentials are removed -
+                // the same choice the shared core makes in its JSON walker.
+                if matches!(key.to_ascii_lowercase().as_str(), "url" | "uri")
+                    && let Value::String(text) = child
+                {
+                    let mut regions = dsn::detect_password_values(text);
+                    regions.extend(detector::detect(text));
+                    *text = region::apply(text, regions, MARKER).0;
+                    continue;
+                }
                 if is_credential_key(key)
                     && let Value::String(text) = child
                     && !text.is_empty()
@@ -282,6 +248,125 @@ pub fn redact_chunk(chunk: &mut ChatCompletionChunk) {
 pub fn redact_completion_response(response: &mut CompletionResponse) {
     for choice in &mut response.choices {
         choice.text = redact(&choice.text);
+    }
+}
+
+/// How many bytes of the newest stream text are held back before anything is emitted.
+///
+/// It is the window in which a token may still be completed: any credential (a 40-char opaque,
+/// a 68-char bearer, a JWT, a PEM header) is far shorter than this, so a token that starts in
+/// the held window is never emitted half-redacted. The cost is only latency, in bytes of text.
+const STREAM_HOLD: usize = 4096;
+
+/// One text stream's carry-over window.
+struct Window {
+    carry: String,
+}
+
+impl Window {
+    fn new() -> Self {
+        Self {
+            carry: String::new(),
+        }
+    }
+
+    /// Append `input`, return the redacted text that is safe to emit now.
+    ///
+    /// The cut is at the last whitespace at least [`STREAM_HOLD`] bytes behind the newest input,
+    /// so a candidate token - which never contains whitespace - is always wholly on one side of
+    /// it and is either fully in the emitted window or fully carried to the next round.
+    fn push(&mut self, input: &str) -> String {
+        self.carry.push_str(input);
+        if self.carry.len() <= STREAM_HOLD {
+            return String::new();
+        }
+        let target = self.carry.len() - STREAM_HOLD;
+        let cut = self.carry[..target]
+            .rfind(char::is_whitespace)
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        if cut == 0 {
+            // No boundary yet: keep buffering rather than cut a token in half.
+            return String::new();
+        }
+        let emitted: String = self.carry[..cut].to_string();
+        self.carry = self.carry[cut..].to_string();
+        redact(&emitted)
+    }
+
+    fn finish(&mut self) -> String {
+        let rest = std::mem::take(&mut self.carry);
+        redact(&rest)
+    }
+}
+
+/// Redacts a streaming completion across chunk boundaries.
+///
+/// Each chunk is passed through a [`Window`] per field (content/reasoning, and the streamed
+/// tool-call arguments), so a token split at any offset is reassembled before the detector
+/// sees it. The handler emits one chunk behind and calls [`StreamRedactor::finish_chunk`] on
+/// the last one, which drains the carry.
+pub struct StreamRedactor {
+    text: Window,
+    tools: Window,
+}
+
+impl Default for StreamRedactor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamRedactor {
+    pub fn new() -> Self {
+        Self {
+            text: Window::new(),
+            tools: Window::new(),
+        }
+    }
+
+    /// Window one chunk's secret-bearing fields; the emitted parts are already redacted.
+    pub fn push_chunk(&mut self, chunk: &mut ChatCompletionChunk) {
+        for choice in &mut chunk.choices {
+            if let Some(content) = &mut choice.delta.content {
+                *content = self.text.push(content);
+            }
+            if let Some(reasoning) = &mut choice.delta.reasoning {
+                *reasoning = self.text.push(reasoning);
+            }
+            if let Some(tool_calls) = &mut choice.delta.tool_calls {
+                for tool_call in tool_calls {
+                    tool_call.function.arguments = self.tools.push(&tool_call.function.arguments);
+                }
+            }
+        }
+    }
+
+    /// Drain the carry into the last chunk before it is emitted.
+    pub fn finish_chunk(&mut self, chunk: &mut ChatCompletionChunk) {
+        let text = self.text.finish();
+        let tools = self.tools.finish();
+        if text.is_empty() && tools.is_empty() {
+            return;
+        }
+        let Some(choice) = chunk.choices.first_mut() else {
+            return;
+        };
+        if !text.is_empty() {
+            match &mut choice.delta.content {
+                Some(content) => content.push_str(&text),
+                None => choice.delta.content = Some(text),
+            }
+        }
+        if !tools.is_empty()
+            && let Some(tool_call) = choice
+                .delta
+                .tool_calls
+                .as_mut()
+                .and_then(|calls| calls.last_mut())
+        {
+            tool_call.function.arguments.push_str(&tools);
+        }
     }
 }
 
@@ -522,13 +607,34 @@ mod tests {
         assert!(out.contains("x-trace: plain"), "{out}");
     }
 
+    // Each of the shared core's layers is pinned through the public function, not only by its
+    // own unit tests, so dropping a layer from the seam is a measured failure.
+    #[test]
+    fn the_entropy_layer_is_wired_in() {
+        let opaque = "xJ3kQ9vB2mZ7pL5rT8wN4cF6yH1sD0gA";
+        assert_eq!(redact(opaque), MARKER);
+    }
+
+    #[test]
+    fn the_credential_value_layer_is_wired_in() {
+        // `passphrase` is in the core's credential words and not in the detector's keyword
+        // list, so this pins the ported layer rather than terredactal.
+        assert_eq!(redact("passphrase=hunter2xyz"), "passphrase=[REDACTED]");
+    }
+
+    #[test]
+    fn the_connection_string_layer_is_wired_in() {
+        let dsn = "host=db.internal user=app password=hunter2 sslmode=require";
+        assert_eq!(redact(dsn), MARKER);
+    }
+
     #[test]
     fn ordinary_text_is_untouched() {
         for text in [
             "the model answered in 12 ms",
             "sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
             "commit 3e00668 and uuid 550e8400-e29b-41d4-a716-446655440000",
-            "guest CT 5900, version 0.10.1",
+            "request req-4711, version 0.10.1",
         ] {
             assert_eq!(redact(text), text, "{text}");
         }
@@ -595,6 +701,77 @@ mod tests {
         assert!(!rendered.contains(&token), "{rendered}");
         assert!(rendered.contains(MARKER), "{rendered}");
         assert_eq!(request.model, served_model());
+    }
+
+    fn chunk_with_content(content: &str) -> ChatCompletionChunk {
+        ChatCompletionChunk {
+            id: "c1".to_string(),
+            choices: vec![crate::models::streaming::Choice {
+                delta: crate::models::streaming::ChoiceDelta {
+                    content: Some(content.to_string()),
+                    role: None,
+                    tool_calls: None,
+                    reasoning: None,
+                },
+                finish_reason: None,
+                index: 0,
+                logprobs: None,
+            }],
+            created: 0,
+            model: served_model(),
+            service_tier: None,
+            system_fingerprint: None,
+            usage: None,
+        }
+    }
+
+    /// Feed a two-piece stream through the redactor and return everything it emitted,
+    /// including the final drain.
+    fn streamed(first: &str, second: &str) -> String {
+        let mut redactor = StreamRedactor::new();
+        let mut out = String::new();
+        for (index, piece) in [first, second].iter().enumerate() {
+            let mut chunk = chunk_with_content(piece);
+            redactor.push_chunk(&mut chunk);
+            for choice in &chunk.choices {
+                out.push_str(choice.delta.content.as_deref().unwrap_or_default());
+            }
+            if index == 1 {
+                redactor.finish_chunk(&mut chunk);
+                for choice in &chunk.choices {
+                    out.push_str(choice.delta.content.as_deref().unwrap_or_default());
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_token_split_across_stream_chunks_is_redacted_at_every_offset() {
+        let token = synthetic();
+        for split in 1..token.len() {
+            if !token.is_char_boundary(split) {
+                continue;
+            }
+            let (head, tail) = token.split_at(split);
+            let out = streamed(head, tail);
+            assert!(!out.contains(&token), "split {split}: {out}");
+            assert!(out.contains(MARKER), "split {split}: {out}");
+        }
+    }
+
+    #[test]
+    fn a_long_stream_is_emitted_in_windows_without_splitting_a_token() {
+        let token = synthetic();
+        let filler = "x ".repeat(4096);
+        let (head, tail) = token.split_at(4);
+        let out = streamed(&format!("{filler}{head}"), tail);
+        assert!(!out.contains(&token), "{out}");
+        assert!(out.contains(MARKER), "the split token is redacted: {out}");
+        assert!(
+            out.contains('x'),
+            "the filler is emitted, not buffered to the end"
+        );
     }
 
     #[test]

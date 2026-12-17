@@ -147,3 +147,80 @@ async fn a_credential_in_a_request_and_a_response_is_redacted_at_the_handler() {
     assert!(upstream.contains("my key is"), "{upstream}");
     assert!(upstream.contains("stdout:"), "{upstream}");
 }
+
+/// The legacy completions endpoint is the response body the first review found unredacted:
+/// its `choices[].text` is client-visible and must carry the marker, not the token.
+#[tokio::test]
+async fn a_credential_in_a_completions_response_is_redacted_at_the_handler() {
+    let token = synthetic();
+    let mock_server = MockServer::start().await;
+
+    let completion = with_model(
+        json!({
+            "id": "seam-b-completion",
+            "object": "text_completion",
+            "created": 1_700_000_000,
+            "choices": [{
+                "text": format!("the upstream key was {token}"),
+                "index": 0,
+                "logprobs": null,
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 6,
+                "total_tokens": 11,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+            }
+        }),
+        "mock-model",
+    );
+
+    Mock::given(method("POST"))
+        .and(path("/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+
+    let mut gateway_config = config(&mock_server.uri());
+    gateway_config.pipelines = vec![Pipeline {
+        name: "default".to_string(),
+        r#type: PipelineType::Completion,
+        plugins: vec![PluginConfig::ModelRouter {
+            models: vec!["mock-model".to_string()],
+        }],
+    }];
+    let app_state = Arc::new(AppState::new(gateway_config).expect("app state"));
+    let server = TestServer::new((*app_state.get_current_router()).clone()).expect("test server");
+
+    let request = with_model(
+        json!({
+            "prompt": format!("complete this: {token}"),
+            "stream": false
+        }),
+        "mock-model",
+    );
+
+    let response = server.post("/completions").json(&request).await;
+    response.assert_status_ok();
+
+    let body: serde_json::Value = response.json();
+    let rendered = body.to_string();
+    assert!(!rendered.contains(&token), "client body leaked: {rendered}");
+    assert!(
+        rendered.contains("[REDACTED]"),
+        "client body not marked: {rendered}"
+    );
+
+    let received = mock_server
+        .received_requests()
+        .await
+        .expect("mock server keeps its requests");
+    let upstream = String::from_utf8_lossy(&received[0].body);
+    assert!(
+        !upstream.contains(&token),
+        "upstream request leaked: {upstream}"
+    );
+}
