@@ -147,7 +147,7 @@ impl Provider for BedrockProvider {
         model_config: &ModelConfig,
     ) -> Result<ChatCompletionResponse, StatusCode> {
         let client = self.create_client().await.map_err(|e| {
-            eprintln!("Failed to create Bedrock client: {e}");
+            crate::log_stderr!("Failed to create Bedrock client: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
@@ -167,7 +167,7 @@ impl Provider for BedrockProvider {
         model_config: &ModelConfig,
     ) -> Result<CompletionResponse, StatusCode> {
         let client = self.create_client().await.map_err(|e| {
-            eprintln!("Failed to create Bedrock client: {e}");
+            crate::log_stderr!("Failed to create Bedrock client: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
@@ -187,7 +187,7 @@ impl Provider for BedrockProvider {
         model_config: &ModelConfig,
     ) -> Result<EmbeddingsResponse, StatusCode> {
         let client = self.create_client().await.map_err(|e| {
-            eprintln!("Failed to create Bedrock client: {e}");
+            crate::log_stderr!("Failed to create Bedrock client: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
@@ -245,7 +245,7 @@ trait BedrockRequestHandler {
     {
         // Serialize request
         let request_json = serde_json::to_vec(&request).map_err(|e| {
-            eprintln!("Failed to serialize {error_context}: {e}");
+            crate::log_stderr!("Failed to serialize {error_context}: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
@@ -257,8 +257,8 @@ trait BedrockRequestHandler {
             .send()
             .await
             .map_err(|e| {
-                eprintln!("Bedrock API error for {error_context}: {e:?}");
-                eprintln!(
+                crate::log_stderr!("Bedrock API error for {error_context}: {e:?}");
+                crate::log_stderr!(
                     "Error details - Source: {}, Raw error: {:?}",
                     e.source().unwrap_or(&e),
                     e.raw_response()
@@ -268,7 +268,7 @@ trait BedrockRequestHandler {
 
         // Deserialize response
         serde_json::from_slice(&response.body.into_inner()).map_err(|e| {
-            eprintln!("Failed to deserialize {error_context} response: {e}");
+            crate::log_stderr!("Failed to deserialize {error_context} response: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })
     }
@@ -365,7 +365,7 @@ impl BedrockModelImplementation for AnthropicImplementation {
 
         // Convert to Value for Bedrock-specific modifications
         let mut request_value = serde_json::to_value(&anthropic_request).map_err(|e| {
-            eprintln!("Failed to serialize Anthropic request: {e}");
+            crate::log_stderr!("Failed to serialize Anthropic request: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 

@@ -5,7 +5,7 @@ use hub_lib::{config, state::AppState};
 use std::sync::Arc;
 // The management server's tracing layer is axum's in both arms: the management router is a
 // separate surface and moves with its own slice.
-use tower_http::trace::{DefaultMakeSpan, TraceLayer};
+use tower_http::trace::TraceLayer;
 use tracing::{Level, debug, error, info};
 
 // Always import database components - mode detection happens at runtime
@@ -156,6 +156,9 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .json()
         .with_max_level(log_level)
+        // Seam B: every log line is written through the one redaction function, so no log
+        // site can bypass it by forgetting to redact its own fields.
+        .with_writer(|| hub_lib::redact::RedactingWriter::new(std::io::stdout()))
         .init();
 
     info!("Starting Traceloop Hub Gateway...");
@@ -256,9 +259,8 @@ async fn main() -> anyhow::Result<()> {
     // tracing layer (one span per request, the same fields); on axum the TraceLayer is added
     // here.
     #[cfg(not(feature = "servelet-surface"))]
-    let gateway_app = gateway_router.layer(
-        TraceLayer::new_for_http().make_span_with(DefaultMakeSpan::default().include_headers(true)),
-    );
+    let gateway_app = gateway_router
+        .layer(TraceLayer::new_for_http().make_span_with(hub_lib::redact::RedactedMakeSpan));
     #[cfg(feature = "servelet-surface")]
     let gateway_app = hub_lib::routes_servelet::create_servelet_router(app_state.clone());
 
@@ -304,8 +306,7 @@ async fn main() -> anyhow::Result<()> {
 
             // Apply tracing layer to management router
             let management_app = management_router.layer(
-                TraceLayer::new_for_http()
-                    .make_span_with(DefaultMakeSpan::default().include_headers(true)),
+                TraceLayer::new_for_http().make_span_with(hub_lib::redact::RedactedMakeSpan),
             );
 
             // `tokio::select!` cannot carry a `#[cfg]` on a branch, so the gateway's future

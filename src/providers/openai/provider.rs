@@ -125,7 +125,7 @@ impl Provider for OpenAIProvider {
                 .send()
                 .await
                 .map_err(|e| {
-                    eprintln!("OpenAI API request error: {e}");
+                    crate::log_stderr!("OpenAI API request error: {e}");
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?;
             let status = response.status();
@@ -148,13 +148,13 @@ impl Provider for OpenAIProvider {
                 .post_chat_completions(&openai_request)
                 .await
                 .map_err(|e| {
-                    eprintln!("OpenAI API request error: {e}");
+                    crate::log_stderr!("OpenAI API request error: {e}");
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?;
             let status = reply.status;
             if (200..300).contains(&status) {
                 let chat: ChatCompletion = serde_json::from_slice(&reply.body).map_err(|e| {
-                    eprintln!("OpenAI API response error: {e}");
+                    crate::log_stderr!("OpenAI API response error: {e}");
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?;
                 Ok(ChatCompletionResponse::NonStream(chat))
@@ -178,17 +178,17 @@ impl Provider for OpenAIProvider {
             .post_completions(&payload)
             .await
             .map_err(|e| {
-                eprintln!("OpenAI API request error: {e}");
+                crate::log_stderr!("OpenAI API request error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
         let status = reply.status;
         if (200..300).contains(&status) {
             serde_json::from_slice(&reply.body).map_err(|e| {
-                eprintln!("OpenAI API response error: {e}");
+                crate::log_stderr!("OpenAI API response error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })
         } else {
-            eprintln!(
+            crate::log_stderr!(
                 "OpenAI API request error: {}",
                 String::from_utf8_lossy(&reply.body)
             );
@@ -206,17 +206,17 @@ impl Provider for OpenAIProvider {
             .post_embeddings(&payload)
             .await
             .map_err(|e| {
-                eprintln!("OpenAI API request error: {e}");
+                crate::log_stderr!("OpenAI API request error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
         let status = reply.status;
         if (200..300).contains(&status) {
             serde_json::from_slice(&reply.body).map_err(|e| {
-                eprintln!("OpenAI API response error: {e}");
+                crate::log_stderr!("OpenAI API response error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })
         } else {
-            eprintln!(
+            crate::log_stderr!(
                 "OpenAI API request error: {}",
                 String::from_utf8_lossy(&reply.body)
             );

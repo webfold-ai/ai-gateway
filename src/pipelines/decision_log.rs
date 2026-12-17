@@ -106,7 +106,11 @@ impl Conn {
 }
 
 fn render(d: &Decision<'_>) -> String {
-    let field = |k: &str, v: &str| (k.to_string(), SyntaxTerm::B(Atom::Str(v.to_string())));
+    // Seam B: the decision log is a store, so every field passes the one function here, at the
+    // last point before it is written. `text` is the request's own words - the field that
+    // would otherwise carry a pasted credential onto disk.
+    let redact = crate::redact::redact;
+    let field = |k: &str, v: &str| (k.to_string(), SyntaxTerm::B(Atom::Str(redact(v))));
     let term = SyntaxTerm::Bu(vec![
         field("model", d.model),
         field("why", d.why),
@@ -178,6 +182,20 @@ mod tests {
         });
         assert!(s.contains("\"model\""), "{s}");
         assert!(s.contains("say \\\"hi\\\"\\n"), "{s}");
+    }
+
+    #[test]
+    fn a_recorded_decision_is_redacted_before_it_is_stored() {
+        let token = format!("sk-{}", "SYNTHETIC0000000000000000");
+        let text = format!("the caller pasted {token} here");
+        let rendered = render(&Decision {
+            model: "m",
+            why: "w",
+            verdict: "v",
+            text: &text,
+        });
+        assert!(!rendered.contains(&token), "{rendered}");
+        assert!(rendered.contains("[REDACTED]"), "{rendered}");
     }
 
     #[test]

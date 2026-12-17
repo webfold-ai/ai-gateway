@@ -212,12 +212,12 @@ impl RecordSpan for ChatCompletionRequest {
                     ));
                     span.set_attribute(KeyValue::new(
                         format!("gen_ai.prompt.{i}.content"),
-                        match &content {
+                        crate::redact::redact(&match &content {
                             ChatMessageContent::String(content) => content.clone(),
                             ChatMessageContent::Array(content) => {
                                 serde_json::to_string(content).unwrap_or_default()
                             }
-                        },
+                        }),
                     ));
                 }
             }
@@ -241,12 +241,12 @@ impl RecordSpan for ChatCompletion {
                     ));
                     span.set_attribute(KeyValue::new(
                         format!("gen_ai.completion.{}.content", choice.index),
-                        match &content {
+                        crate::redact::redact(&match &content {
                             ChatMessageContent::String(content) => content.clone(),
                             ChatMessageContent::Array(content) => {
                                 serde_json::to_string(content).unwrap_or_default()
                             }
-                        },
+                        }),
                     ));
                 }
                 span.set_attribute(KeyValue::new(
@@ -262,7 +262,10 @@ impl RecordSpan for CompletionRequest {
     fn record_span(&self, span: &mut BoxedSpan) {
         span.set_attribute(KeyValue::new("llm.request.type", "completion"));
         span.set_attribute(KeyValue::new(GEN_AI_REQUEST_MODEL, self.model.clone()));
-        span.set_attribute(KeyValue::new("gen_ai.prompt", self.prompt.clone()));
+        span.set_attribute(KeyValue::new(
+            "gen_ai.prompt",
+            crate::redact::redact(&self.prompt),
+        ));
 
         if let Some(freq_penalty) = self.frequency_penalty {
             span.set_attribute(KeyValue::new(
@@ -299,7 +302,7 @@ impl RecordSpan for CompletionResponse {
             ));
             span.set_attribute(KeyValue::new(
                 format!("gen_ai.completion.{}.content", choice.index),
-                choice.text.clone(),
+                crate::redact::redact(&choice.text),
             ));
             span.set_attribute(KeyValue::new(
                 format!("gen_ai.completion.{}.finish_reason", choice.index),
@@ -317,7 +320,10 @@ impl RecordSpan for EmbeddingsRequest {
         if get_trace_content_enabled() {
             match &self.input {
                 EmbeddingsInput::Single(text) => {
-                    span.set_attribute(KeyValue::new("llm.prompt.0.content", text.clone()));
+                    span.set_attribute(KeyValue::new(
+                        "llm.prompt.0.content",
+                        crate::redact::redact(text),
+                    ));
                 }
                 EmbeddingsInput::Multiple(texts) => {
                     for (i, text) in texts.iter().enumerate() {
@@ -327,7 +333,7 @@ impl RecordSpan for EmbeddingsRequest {
                         ));
                         span.set_attribute(KeyValue::new(
                             format!("llm.prompt.{i}.content"),
-                            text.clone(),
+                            crate::redact::redact(text),
                         ));
                     }
                 }
