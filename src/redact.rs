@@ -21,9 +21,9 @@
 //!
 //! The core's entropy, credential-value, connection-string, region and placeholder modules are
 //! vendored under `src/redact/` BYTE-IDENTICAL to telos `conduit/redact` at
-//! `f33c9ee9e84985e5751b262bfc35ba4ff6c435f2` (the merge of telos PR #30, the prefixed-KSUID
-//! fix on top of PR #29), so a reviewer can
-//! diff them file by file. `scripts/sync-core-redact.sh <sha>` is the copy procedure: it diffs
+//! `cc6867a949239ba088b4da2e9635826a239ace34` (telos main after PR #33, the ULID fix, and PR #34,
+//! the clock-aware entry point, on top of PR #30's prefixed-KSUID fix and PR #29), so a reviewer
+//! can diff them file by file. `scripts/sync-core-redact.sh <sha>` is the copy procedure: it diffs
 //! the five files against the core at a given sha and copies only the changed ones verbatim.
 //! `detector.rs` is the gateway's own (terredactal, Bearer, URL userinfo) and is not part of the
 //! vendored set.
@@ -47,7 +47,7 @@ mod dsn;
 // The vendored core is consumed verbatim (byte-identical at the recorded sha), so its lints are
 // silenced at the module boundary rather than by editing the copy.
 #[allow(clippy::collapsible_if)]
-mod entropy;
+pub(crate) mod entropy;
 pub(crate) mod placeholder;
 pub(crate) mod region;
 
@@ -80,15 +80,27 @@ pub(crate) enum Category {
 /// from telos `conduit/redact` with their own tests) plus terredactal's detector, the Bearer
 /// rule and the URL-userinfo rule, merges overlapping spans, and splices [`MARKER`] once per
 /// merged span. Never panics: spans that are not char boundaries are dropped, not sliced.
+///
+/// The clock is read once per call, for the upper bound of the core's ULID window: the core
+/// takes it as a parameter (its clock-aware entry point for a consumer with no clock), and the
+/// gateway is native, so it keeps the one-argument function every seam calls.
 pub fn redact(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
-    let mut regions = entropy::detect(input);
+    let mut regions = entropy::detect(input, now_ms());
     regions.extend(credential::detect(input));
     regions.extend(dsn::detect(input));
     regions.extend(detector::detect(input));
     region::apply(input, regions, MARKER).0
+}
+
+/// Now, in milliseconds since the Unix epoch: the one read of the clock in this module.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 /// Redact every string leaf of a JSON value, keeping the structure and the field names.
@@ -947,6 +959,194 @@ mod tests {
             assert_ne!(out, id, "exempted a non-resource prefix: {id}");
             assert!(out.contains(MARKER), "{id} -> {out}");
         }
+    }
+
+    // ---- the core's ULID controls, through the public function (telos PRs #33 and #34) ----
+
+    /// The Crockford base32 alphabet the `ulid` crate prints in (`ulid` 1.2.1, `src/base32.rs`).
+    const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+    /// `Ulid::from_parts(ms, random)` as `ulid` 1.2.1 prints it: the 48-bit millisecond
+    /// timestamp above the 80 random bits, 26 Crockford base32 characters, most significant
+    /// first. Caretaker's ids are `format!("{prefix}{ulid}")` over `Ulid::new()`
+    /// (`caretaker-domain` `typed_id!`), so this is their generator's construction.
+    fn ulid(ms: u64, random: u128) -> String {
+        let mut value = (u128::from(ms) << 80) | (random & ((1u128 << 80) - 1));
+        let mut out = [b'0'; 26];
+        for slot in out.iter_mut().rev() {
+            *slot = CROCKFORD[(value & 0x1f) as usize];
+            value >>= 5;
+        }
+        String::from_utf8(out.to_vec()).expect("base32 is ASCII")
+    }
+
+    /// The i-th ULID of the fixture: the core's own construction for its caretaker fixture (the
+    /// 200 timestamps 2020-01-01 plus `i` * 948 000 000 ms, inside the 2020..now+1d window), with
+    /// SHA-256 of the index as the 80 random bits, so it is the same 200 ids every run.
+    fn fixture_ulid(i: usize) -> String {
+        let digest = apeiron::map::hashtrinity::crypto::sha256(format!("item624/{i}").as_bytes());
+        let random = digest[..10]
+            .iter()
+            .fold(0u128, |acc, byte| (acc << 8) | u128::from(*byte));
+        ulid(1_577_836_800_000 + i as u64 * 948_000_000, random)
+    }
+
+    /// Three of caretaker's own prefixes (`chg_` a change, `evi_` evidence, `polrec_` a policy
+    /// receipt), cycled over the 200 ULIDs.
+    fn prefixed_ulid_fixture() -> Vec<String> {
+        (0..200)
+            .map(|i| {
+                let prefix = ["chg", "evi", "polrec"][i % 3];
+                format!("{prefix}_{}", fixture_ulid(i))
+            })
+            .collect()
+    }
+
+    /// One bare ULID that clears the entropy threshold by construction - the core's `loudest`:
+    /// the first millisecond of 2026 whose 10 timestamp characters are distinct, then the 16
+    /// alphabet symbols the timestamp does not use as the random part, so the word is 26 distinct
+    /// characters and its entropy is log2(26) = 4.70 bits/byte. A random ULID almost never gets
+    /// there (7 of 32,000 minted live on the core), so the bare control needs one built on
+    /// purpose to prove the rule, not the threshold, keeps a bare ULID.
+    fn hot_ulid() -> String {
+        (0..10_000u64)
+            .find_map(|k| {
+                let ms = 1_767_225_600_000 + k;
+                let stamp = ulid(ms, 0);
+                let used = &stamp.as_bytes()[..10];
+                let mut random = 0u128;
+                let mut chosen = 0;
+                for (digit, symbol) in CROCKFORD.iter().enumerate() {
+                    if used.contains(symbol) {
+                        continue;
+                    }
+                    random = (random << 5) | u128::from(digit as u8);
+                    chosen += 1;
+                    if chosen == 16 {
+                        break;
+                    }
+                }
+                assert_eq!(chosen, 16, "a 32-symbol alphabet always has 16 spare");
+                let bare = ulid(ms, random);
+                (entropy::shannon_entropy(&bare) > entropy::ENTROPY_THRESHOLD).then_some(bare)
+            })
+            .expect("a ULID of 2026 clears the threshold by construction")
+    }
+
+    #[test]
+    fn the_prefixed_ulid_fixture_is_zero_of_two_hundred() {
+        let fixture = prefixed_ulid_fixture();
+        assert_eq!(fixture.len(), 200, "the fixture is exactly 200 ids");
+        for prefix in ["chg_", "evi_", "polrec_"] {
+            assert!(
+                fixture.iter().any(|id| id.starts_with(prefix)),
+                "no {prefix} id in the fixture"
+            );
+        }
+        // The fixture has teeth: as one word, a share of these ids clears the entropy
+        // threshold on its own, so a seam without the ULID rule replaces them.
+        let hot = fixture
+            .iter()
+            .filter(|id| entropy::shannon_entropy(id) > entropy::ENTROPY_THRESHOLD)
+            .count();
+        assert!(
+            hot > 0,
+            "no prefixed id clears the threshold; the control is blind"
+        );
+        let mut changed = 0;
+        for id in &fixture {
+            if redact(id) != *id {
+                changed += 1;
+            }
+        }
+        assert_eq!(
+            changed, 0,
+            "PREFIXED_ULID_CHANGED={changed} of 200 ({hot} hot)"
+        );
+    }
+
+    #[test]
+    fn the_bare_ulid_fixture_is_zero_of_two_hundred() {
+        let fixture: Vec<String> = (0..200).map(fixture_ulid).collect();
+        assert_eq!(fixture.len(), 200, "the fixture is exactly 200 ids");
+        let mut changed = 0;
+        for id in &fixture {
+            if redact(id) != *id {
+                changed += 1;
+            }
+        }
+        // Plus the one bare ULID that clears the threshold by construction.
+        let hot = hot_ulid();
+        assert_eq!(hot.len(), 26);
+        assert!(
+            entropy::shannon_entropy(&hot) > entropy::ENTROPY_THRESHOLD,
+            "the constructed ULID no longer clears the threshold: {hot}"
+        );
+        if redact(&hot) != hot {
+            changed += 1;
+        }
+        assert_eq!(changed, 0, "BARE_ULID_CHANGED={changed} of 201");
+    }
+
+    #[test]
+    fn a_credential_word_in_front_of_a_ulid_is_still_redacted() {
+        // The adversary: a ULID behind a word that reads like a credential. `apikey_<ULID>`
+        // is upper case and digits only, which the mixed-case test alone declines: the
+        // credential layer knows the ULID shape behind the credential word, and `chg_` is
+        // no cover either (`token_chg_<ULID>` is a credential value with a prefix in it).
+        let suffix = fixture_ulid(7);
+        for id in [
+            format!("token_chg_{suffix}"),
+            format!("apikey_{suffix}"),
+            format!("token_{suffix}"),
+            format!("secret_{suffix}"),
+            format!("bearer_{suffix}"),
+            format!("key_{suffix}"),
+        ] {
+            let out = redact(&id);
+            assert_ne!(out, id, "exempted a credential-prefixed ULID: {id}");
+            assert!(out.contains(MARKER), "{id} -> {out}");
+            assert!(!out.contains(&suffix), "the ULID survives: {id} -> {out}");
+        }
+    }
+
+    #[test]
+    fn a_caretaker_id_in_context_survives_while_a_credential_beside_it_does_not() {
+        // A signed evidence line of the shape caretaker writes: the ids stay, a credential
+        // in the same line goes. The three ids are ones that clear the entropy threshold as
+        // words (fixture indices 48, 112 and 17), so the line is red without the ULID rule.
+        let change = format!("chg_{}", fixture_ulid(48));
+        let evidence = format!("evi_{}", fixture_ulid(112));
+        let receipt = format!("polrec_{}", fixture_ulid(17));
+        for id in [&change, &evidence, &receipt] {
+            assert!(
+                entropy::shannon_entropy(id) > entropy::ENTROPY_THRESHOLD,
+                "{id} no longer clears the threshold; pick another index"
+            );
+        }
+        let line = format!("change {change} verified by {evidence}, receipt {receipt}");
+        assert_eq!(redact(&line), line);
+        let token = synthetic();
+        let mixed = format!("change {change} token={token}");
+        let out = redact(&mixed);
+        assert!(out.contains(&change), "the id was replaced: {out}");
+        assert!(!out.contains(&token), "the credential survived: {out}");
+    }
+
+    #[test]
+    fn the_clock_bounds_the_ulid_window() {
+        // The core takes the clock as a parameter: the same bare ULID is an id at a clock
+        // after it was minted, and a high-entropy word at a clock before 2020, when nothing
+        // caretaker mints could exist. This pins the one read of the clock in [`redact`].
+        let hot = hot_ulid();
+        assert!(
+            entropy::detect(&hot, now_ms()).is_empty(),
+            "not an id at the current clock: {hot}"
+        );
+        assert!(
+            !entropy::detect(&hot, 0).is_empty(),
+            "an id before caretaker existed: {hot}"
+        );
     }
 
     fn base64_unpadded(bytes: &[u8]) -> String {

@@ -208,7 +208,8 @@ fn segments(key: &str) -> Vec<String> {
 
 /// A credential word joined to an opaque value by `_` or `-`: `token_<opaque>`,
 /// `api_key-<opaque>`. The env-var spelling of an assignment with no `=`, and
-/// the shape a leaked token hides in behind a KSUID-shaped suffix.
+/// the shape a leaked token hides in behind an id-shaped suffix - a KSUID's or
+/// a ULID's.
 fn prefixed_credential() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -222,11 +223,18 @@ fn prefixed_credential() -> &'static Regex {
 /// Does the value after a credential word read as an opaque secret rather than
 /// a word? Mixed case, a digit and length are what a token has and
 /// `token_bucket_resets_on_the_wrong_boundary` does not.
+///
+/// A ULID-shaped value is opaque by construction: its 80 random bits are the
+/// random part of an id caretaker mints in upper case (`ulid` 1.2.1 prints
+/// `01JCNQ9X...`), which has no lower-case letter for the mixed-case test
+/// above to find - so `token_<ULID>` would otherwise come down to entropy
+/// alone, where most ULIDs sit under the threshold.
 fn looks_opaque(value: &str) -> bool {
-    value.len() >= 24
+    (value.len() >= 24
         && value.bytes().any(|b| b.is_ascii_digit())
         && value.bytes().any(|b| b.is_ascii_uppercase())
-        && value.bytes().any(|b| b.is_ascii_lowercase())
+        && value.bytes().any(|b| b.is_ascii_lowercase()))
+        || crate::entropy::is_ulid_shaped(value)
 }
 
 pub(crate) fn detect(input: &str) -> Vec<Region> {
@@ -505,6 +513,27 @@ mod tests {
         // an opaque value.
         assert!(detect(&format!("project_{suffix}")).is_empty());
         assert!(detect("token_bucket_resets_on_the_wrong_boundary").is_empty());
+    }
+
+    #[test]
+    fn a_credential_word_prefixed_to_a_ulid_is_flagged() {
+        // Upper case and digits only, the way caretaker's ids are minted: the
+        // mixed-case test alone declines it, the ULID shape does not.
+        for suffix in ["01JCNQ9XTYQY3VR1R3M4TTAB5S", "01jcnq9xtyqy3vr1r3m4ttab5s"] {
+            // Neither casing carries both cases, so the mixed-case test alone
+            // declines each of them: only the ULID shape flags the value.
+            let upper = suffix.bytes().any(|b| b.is_ascii_uppercase());
+            let lower = suffix.bytes().any(|b| b.is_ascii_lowercase());
+            assert!(!(upper && lower), "fixture is mixed case: {suffix}");
+            for prefix in ["token", "apikey", "secret", "bearer", "key", "TOKEN"] {
+                let input = format!("{prefix}_{suffix}");
+                assert_eq!(spans(&input), vec![suffix], "missed {input}");
+            }
+            assert_eq!(spans(&format!("Bearer-{suffix}")), vec![suffix]);
+        }
+        // A resource prefix is not a credential word.
+        assert!(detect("chg_01JCNQ9XTYQY3VR1R3M4TTAB5S").is_empty());
+        assert!(detect("tenant_01JCNQ9XTYQY3VR1R3M4TTAB5S").is_empty());
     }
 
     #[test]
