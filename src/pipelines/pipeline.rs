@@ -3,7 +3,7 @@ use crate::models::chat::ChatCompletionResponse;
 use crate::models::completion::CompletionRequest;
 use crate::models::content::ChatMessageContent;
 use crate::models::embeddings::EmbeddingsRequest;
-use crate::models::streaming::ChatCompletionChunk;
+use crate::models::streaming::{ChatCompletionChunk, Choice, ChoiceDelta};
 use crate::pipelines::otel::OtelTracer;
 use crate::pipelines::rtk_filter::{FilterLevel, Language, RtkFilterConfig, rtk_filter_middleware};
 use crate::pipelines::spend_ledger::{
@@ -362,9 +362,34 @@ fn trace_and_stream(
             }
         }
         if let Some(mut last) = pending {
-            redactor.finish_chunk(&mut last);
+            let unplaced = redactor.finish_chunk(&mut last);
+            // A usage-only final chunk has no choice to carry the window's tail; emit it in a
+            // chunk of its own so the client's text is never truncated.
+            let tail = unplaced.map(|content| ChatCompletionChunk {
+                id: last.id.clone(),
+                choices: vec![Choice {
+                    delta: ChoiceDelta {
+                        content: Some(content),
+                        role: None,
+                        tool_calls: None,
+                        reasoning: None,
+                    },
+                    finish_reason: None,
+                    index: 0,
+                    logprobs: None,
+                }],
+                created: last.created,
+                model: last.model.clone(),
+                service_tier: None,
+                system_fingerprint: None,
+                usage: None,
+            });
             tracer.log_chunk(&last);
             yield Event::default().json_data(last);
+            if let Some(tail) = tail {
+                tracer.log_chunk(&tail);
+                yield Event::default().json_data(tail);
+            }
         }
         tracer.streaming_end();
     }

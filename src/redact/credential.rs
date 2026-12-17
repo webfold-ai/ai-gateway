@@ -25,9 +25,9 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::Category;
-use super::placeholder::is_real_secret_value;
-use super::region::Region;
+use crate::placeholder::is_real_secret_value;
+use crate::region::Region;
+use crate::Category;
 
 /// Shortest value worth flagging. Below this the "secret" is a flag or an enum
 /// (`token=1`, `auth=on`) far more often than a credential.

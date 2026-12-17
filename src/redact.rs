@@ -15,9 +15,17 @@
 //! to it (`git ls-remote` -> "Repository not found", `gh api` -> 404). Depending on a source
 //! the build cannot fetch would ship a branch that does not compile. terredactal is already a
 //! dependency of this gateway (`sentryfold`), carries the same detector the rule names first,
-//! and is reachable. The conduit credential/DSN rules remain the shared core's work; this
-//! module is the seam's single call site, so swapping the detector underneath it is a
-//! one-function change.
+//! and is reachable.
+//!
+//! # The vendored core
+//!
+//! The core's entropy, credential-value, connection-string, region and placeholder modules are
+//! vendored under `src/redact/` BYTE-IDENTICAL to telos `conduit/redact` at
+//! `d19c7802b09471c4ef59798a8c9c6d4e4968776a` (the merge of telos PR #29), so a reviewer can
+//! diff them file by file. `scripts/sync-core-redact.sh <sha>` is the copy procedure: it diffs
+//! the five files against the core at a given sha and copies only the changed ones verbatim.
+//! `detector.rs` is the gateway's own (terredactal, Bearer, URL userinfo) and is not part of the
+//! vendored set.
 
 use std::io::{self, Write};
 
@@ -36,8 +44,8 @@ mod credential;
 mod detector;
 mod dsn;
 mod entropy;
-mod placeholder;
-mod region;
+pub(crate) mod placeholder;
+pub(crate) mod region;
 
 /// What every detected credential is replaced with.
 pub const MARKER: &str = "[REDACTED]";
@@ -48,6 +56,10 @@ pub const MARKER: &str = "[REDACTED]";
 pub(crate) enum Category {
     /// Shannon entropy over long tokens (the core's layer 1).
     Entropy,
+    /// The vendored betterleaks corpus (the core's layer 2). Named by the vendored region
+    /// test; the gateway's detector reports its own class instead.
+    #[allow(dead_code)]
+    VendorRule,
     /// terredactal's detector, the Bearer rule or the URL-userinfo rule.
     Detector,
     /// An explicit `Bearer <opaque>` header value.
@@ -343,30 +355,43 @@ impl StreamRedactor {
     }
 
     /// Drain the carry into the last chunk before it is emitted.
-    pub fn finish_chunk(&mut self, chunk: &mut ChatCompletionChunk) {
+    ///
+    /// Returns the carry it could not place: a usage-only final chunk has no choice to
+    /// attach text to, and dropping it there would truncate the client's output. The caller
+    /// emits it in a chunk of its own.
+    pub fn finish_chunk(&mut self, chunk: &mut ChatCompletionChunk) -> Option<String> {
         let text = self.text.finish();
         let tools = self.tools.finish();
         if text.is_empty() && tools.is_empty() {
-            return;
+            return None;
         }
-        let Some(choice) = chunk.choices.first_mut() else {
-            return;
-        };
-        if !text.is_empty() {
-            match &mut choice.delta.content {
-                Some(content) => content.push_str(&text),
-                None => choice.delta.content = Some(text),
+        let mut unplaced = String::new();
+        match chunk.choices.first_mut() {
+            Some(choice) => {
+                if !text.is_empty() {
+                    match &mut choice.delta.content {
+                        Some(content) => content.push_str(&text),
+                        None => choice.delta.content = Some(text),
+                    }
+                }
+                if !tools.is_empty() {
+                    match choice
+                        .delta
+                        .tool_calls
+                        .as_mut()
+                        .and_then(|calls| calls.last_mut())
+                    {
+                        Some(tool_call) => tool_call.function.arguments.push_str(&tools),
+                        None => unplaced.push_str(&tools),
+                    }
+                }
+            }
+            None => {
+                unplaced.push_str(&text);
+                unplaced.push_str(&tools);
             }
         }
-        if !tools.is_empty()
-            && let Some(tool_call) = choice
-                .delta
-                .tool_calls
-                .as_mut()
-                .and_then(|calls| calls.last_mut())
-        {
-            tool_call.function.arguments.push_str(&tools);
-        }
+        (!unplaced.is_empty()).then_some(unplaced)
     }
 }
 
@@ -775,6 +800,32 @@ mod tests {
     }
 
     #[test]
+    fn the_carry_is_returned_when_the_final_chunk_has_no_choice() {
+        let token = synthetic();
+        let (head, tail) = token.split_at(4);
+        let mut redactor = StreamRedactor::new();
+        let mut first = chunk_with_content(head);
+        redactor.push_chunk(&mut first);
+        let mut second = chunk_with_content(tail);
+        redactor.push_chunk(&mut second);
+        // A usage-only final chunk has no choice to carry the window's tail.
+        let mut usage_only = ChatCompletionChunk {
+            id: "c1".to_string(),
+            choices: vec![],
+            created: 0,
+            model: served_model(),
+            service_tier: None,
+            system_fingerprint: None,
+            usage: None,
+        };
+        let leftover = redactor
+            .finish_chunk(&mut usage_only)
+            .expect("the carry is returned, not dropped");
+        assert!(!leftover.contains(&token), "{leftover}");
+        assert!(leftover.contains(MARKER), "{leftover}");
+    }
+
+    #[test]
     fn a_streaming_chunk_is_redacted() {
         let token = synthetic();
         let mut chunk: ChatCompletionChunk = serde_json::from_value(chunk_value()).expect("chunk");
@@ -782,5 +833,153 @@ mod tests {
         let rendered = serde_json::to_string(&chunk).expect("json");
         assert!(!rendered.contains(&token), "{rendered}");
         assert!(rendered.contains(MARKER), "{rendered}");
+    }
+
+    // ---- the core's id controls, through the public function ----
+
+    const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+    /// Big-endian base62 of `value`, left-padded to `width` - the encoding a KSUID uses.
+    fn base62(value: &[u8], width: usize) -> String {
+        let mut bytes = value.to_vec();
+        let mut out = vec![b'0'; width];
+        for slot in out.iter_mut().rev() {
+            let mut remainder = 0u32;
+            for byte in bytes.iter_mut() {
+                let current = (remainder << 8) | u32::from(*byte);
+                *byte = (current / 62) as u8;
+                remainder = current % 62;
+            }
+            *slot = BASE62[remainder as usize];
+        }
+        String::from_utf8(out).expect("base62 is ASCII")
+    }
+
+    /// The standard 27-character KSUID of the item-625 audit: 4-byte timestamp plus a
+    /// 16-byte payload (RANDOM scheme 82, sequence, sha256 prefix, resource, environment).
+    fn standard_ksuid(resource: &str, i: usize) -> String {
+        let hash = apeiron::map::hashtrinity::crypto::sha256(format!("item625/{i}").as_bytes());
+        let mut payload = [0u8; 16];
+        payload[0] = 82;
+        payload[1..5].copy_from_slice(&(i as u32).to_be_bytes());
+        payload[5..13].copy_from_slice(&hash[..8]);
+        payload[13] = if resource == "project" { 1 } else { 2 };
+        payload[14] = 0;
+        payload[15] = i as u8;
+        let mut value = [0u8; 20];
+        value[..4].copy_from_slice(&(1_797_494_400u32 + i as u32).to_be_bytes());
+        value[4..].copy_from_slice(&payload);
+        base62(&value, 27)
+    }
+
+    /// The fork's own prefixed form: `resource_` plus a 29-character base62 of 21 bytes
+    /// (two zero bytes, 48-bit timestamp, 9-byte instance, 4-byte sequence).
+    fn prefixed_ksuid(resource: &str, i: usize) -> String {
+        let hash = apeiron::map::hashtrinity::crypto::sha256(format!("item625/{i}").as_bytes());
+        let timestamp = 1_797_494_400u64 + i as u64;
+        let mut decoded = [0u8; 21];
+        decoded[2..8].copy_from_slice(&timestamp.to_be_bytes()[2..8]);
+        decoded[8] = 82;
+        decoded[9..17].copy_from_slice(&hash[..8]);
+        decoded[17..21].copy_from_slice(&(i as u32).to_be_bytes());
+        format!("{resource}_{}", base62(&decoded, 29))
+    }
+
+    fn ksuid_fixture(prefixed: bool) -> Vec<String> {
+        let mut all = Vec::with_capacity(200);
+        for resource in ["project", "event"] {
+            for i in 0..100 {
+                all.push(if prefixed {
+                    prefixed_ksuid(resource, i)
+                } else {
+                    standard_ksuid(resource, i)
+                });
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn the_standard_ksuid_control_is_zero_of_two_hundred() {
+        let mut changed = 0;
+        for id in ksuid_fixture(false) {
+            if redact(&id) != id {
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 0, "KSUID_CHANGED={changed} of 200");
+    }
+
+    #[test]
+    #[ignore = "waits on the prefixed-KSUID core follow-up: the merged core still alters 41 of 200 of the fork's ids"]
+    fn the_prefixed_ksuid_fixture_is_zero_of_two_hundred() {
+        let mut changed = 0;
+        for id in ksuid_fixture(true) {
+            if redact(&id) != id {
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 0, "PREFIXED_KSUID_CHANGED={changed} of 200");
+    }
+
+    fn base64_unpadded(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let b = [
+                chunk[0],
+                *chunk.get(1).unwrap_or(&0),
+                *chunk.get(2).unwrap_or(&0),
+            ];
+            let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+            out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+            out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+            if chunk.len() > 1 {
+                out.push(ALPHABET[(n >> 6) as usize & 63] as char);
+            }
+            if chunk.len() > 2 {
+                out.push(ALPHABET[n as usize & 63] as char);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn unpadded_base64_digests_are_not_credentials() {
+        for (bytes, len) in [(32usize, 43usize), (48, 64), (64, 86)] {
+            let raw: Vec<u8> = (0..bytes).map(|b| b as u8).collect();
+            let digest = base64_unpadded(&raw);
+            assert_eq!(digest.len(), len);
+            assert_eq!(redact(&digest), digest, "unpadded digest of {bytes} bytes");
+            let labelled = format!("sha256: {digest}");
+            assert_eq!(redact(&labelled), labelled);
+        }
+        // The exemption must not become a bypass: a 40-character opaque token is not a
+        // digest length and stays redacted.
+        let opaque = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0";
+        assert_eq!(redact(opaque), MARKER);
+    }
+
+    #[test]
+    fn the_credential_controls_still_redact_after_the_digest_exemption() {
+        let provider = "SYNTHETIC0000000000000000";
+        let controls = [
+            format!("key is sk-{provider}"),
+            format!("key is ghp_{provider}"),
+            format!("key is AKIA{}", "SYNTHETIC0000000"),
+            format!("key is xoxb-{}", "SYNTHETIC000000000"),
+            format!(
+                "Authorization: Bearer {}",
+                "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0"
+            ),
+            "https://user:S3CRETPASSWORD@host.example/path".to_string(),
+            "passphrase=hunter2xyz".to_string(),
+            "host=db.example user=app password=hunter2 sslmode=require".to_string(),
+        ];
+        for control in controls {
+            let out = redact(&control);
+            assert!(out.contains(MARKER), "not marked: {control} -> {out}");
+            assert_ne!(out, control, "not redacted: {control}");
+        }
     }
 }

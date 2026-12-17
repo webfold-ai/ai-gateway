@@ -20,9 +20,9 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::Category;
-use super::placeholder::is_real_secret_value;
-use super::region::Region;
+use crate::placeholder::is_real_secret_value;
+use crate::region::Region;
+use crate::Category;
 
 struct Shape {
     pattern: Regex,
@@ -186,7 +186,7 @@ mod tests {
     /// Shapes overlap by design — a JDBC URL contains a database URL — so the
     /// meaningful assertion is on the merged result, not on raw spans.
     fn scrub(input: &str) -> String {
-        super::super::region::apply(input, detect(input), "[R]").0
+        crate::region::apply(input, detect(input), "[R]").0
     }
 
     fn spans(input: &str) -> Vec<&str> {

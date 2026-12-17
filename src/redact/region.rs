@@ -7,7 +7,7 @@
 //! second. Collecting spans and applying them once, after a merge, is what makes
 //! the layer set order-independent.
 
-use super::Category;
+use crate::Category;
 
 /// One flagged byte range, and which layer flagged it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ mod tests {
             "abcdefghij",
             vec![
                 Region::new(2, 6, Category::Entropy),
-                Region::new(4, 8, Category::Detector),
+                Region::new(4, 8, Category::VendorRule),
             ],
             "[X]",
         );
