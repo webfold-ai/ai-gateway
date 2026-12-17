@@ -17,7 +17,7 @@ pub mod redact;
 // The vendored core modules in `redact` keep the shared core's own `crate::` paths so the copy
 // stays byte-identical to telos `conduit/redact` at the recorded sha; these aliases give those
 // paths the same meaning here.
-pub(crate) use redact::{Category, placeholder, region};
+pub(crate) use redact::{Category, entropy, placeholder, region};
 pub mod routes;
 pub mod state;
 pub mod types;
