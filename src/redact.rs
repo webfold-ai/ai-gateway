@@ -21,7 +21,8 @@
 //!
 //! The core's entropy, credential-value, connection-string, region and placeholder modules are
 //! vendored under `src/redact/` BYTE-IDENTICAL to telos `conduit/redact` at
-//! `d19c7802b09471c4ef59798a8c9c6d4e4968776a` (the merge of telos PR #29), so a reviewer can
+//! `f33c9ee9e84985e5751b262bfc35ba4ff6c435f2` (the merge of telos PR #30, the prefixed-KSUID
+//! fix on top of PR #29), so a reviewer can
 //! diff them file by file. `scripts/sync-core-redact.sh <sha>` is the copy procedure: it diffs
 //! the five files against the core at a given sha and copies only the changed ones verbatim.
 //! `detector.rs` is the gateway's own (terredactal, Bearer, URL userinfo) and is not part of the
@@ -43,6 +44,9 @@ use crate::models::tool_definition::ToolDefinition;
 mod credential;
 mod detector;
 mod dsn;
+// The vendored core is consumed verbatim (byte-identical at the recorded sha), so its lints are
+// silenced at the module boundary rather than by editing the copy.
+#[allow(clippy::collapsible_if)]
 mod entropy;
 pub(crate) mod placeholder;
 pub(crate) mod region;
@@ -874,7 +878,7 @@ mod tests {
 
     /// The fork's own prefixed form: `resource_` plus a 29-character base62 of 21 bytes
     /// (two zero bytes, 48-bit timestamp, 9-byte instance, 4-byte sequence).
-    fn prefixed_ksuid(resource: &str, i: usize) -> String {
+    fn langwatch_suffix(i: usize) -> String {
         let hash = apeiron::map::hashtrinity::crypto::sha256(format!("item625/{i}").as_bytes());
         let timestamp = 1_797_494_400u64 + i as u64;
         let mut decoded = [0u8; 21];
@@ -882,7 +886,11 @@ mod tests {
         decoded[8] = 82;
         decoded[9..17].copy_from_slice(&hash[..8]);
         decoded[17..21].copy_from_slice(&(i as u32).to_be_bytes());
-        format!("{resource}_{}", base62(&decoded, 29))
+        base62(&decoded, 29)
+    }
+
+    fn prefixed_ksuid(resource: &str, i: usize) -> String {
+        format!("{resource}_{}", langwatch_suffix(i))
     }
 
     fn ksuid_fixture(prefixed: bool) -> Vec<String> {
@@ -911,7 +919,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "waits on the prefixed-KSUID core follow-up: the merged core still alters 41 of 200 of the fork's ids"]
     fn the_prefixed_ksuid_fixture_is_zero_of_two_hundred() {
         let mut changed = 0;
         for id in ksuid_fixture(true) {
@@ -920,6 +927,26 @@ mod tests {
             }
         }
         assert_eq!(changed, 0, "PREFIXED_KSUID_CHANGED={changed} of 200");
+    }
+
+    #[test]
+    fn a_credential_word_in_front_of_a_ksuid_suffix_is_still_redacted() {
+        // The adversary: a KSUID-shaped suffix behind a word that reads like a
+        // credential. The resource allowlist, not the character class, is the answer.
+        let suffix = langwatch_suffix(7);
+        for prefix in [
+            "token",
+            "apikey",
+            "secret",
+            "bearer",
+            "key",
+            "token_project",
+        ] {
+            let id = format!("{prefix}_{suffix}");
+            let out = redact(&id);
+            assert_ne!(out, id, "exempted a non-resource prefix: {id}");
+            assert!(out.contains(MARKER), "{id} -> {out}");
+        }
     }
 
     fn base64_unpadded(bytes: &[u8]) -> String {

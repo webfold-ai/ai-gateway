@@ -206,6 +206,29 @@ fn segments(key: &str) -> Vec<String> {
     out
 }
 
+/// A credential word joined to an opaque value by `_` or `-`: `token_<opaque>`,
+/// `api_key-<opaque>`. The env-var spelling of an assignment with no `=`, and
+/// the shape a leaked token hides in behind a KSUID-shaped suffix.
+fn prefixed_credential() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:^|[^A-Za-z0-9])(?:token|apikey|api_key|secret|bearer|key|password|passwd|credential)s?[_-]([A-Za-z0-9+/=_-]{24,})",
+        )
+        .expect("static pattern")
+    })
+}
+
+/// Does the value after a credential word read as an opaque secret rather than
+/// a word? Mixed case, a digit and length are what a token has and
+/// `token_bucket_resets_on_the_wrong_boundary` does not.
+fn looks_opaque(value: &str) -> bool {
+    value.len() >= 24
+        && value.bytes().any(|b| b.is_ascii_digit())
+        && value.bytes().any(|b| b.is_ascii_uppercase())
+        && value.bytes().any(|b| b.is_ascii_lowercase())
+}
+
 pub(crate) fn detect(input: &str) -> Vec<Region> {
     let mut regions = Vec::new();
     for captures in key_separator().captures_iter(input) {
@@ -246,6 +269,18 @@ pub(crate) fn detect(input: &str) -> Vec<Region> {
             continue;
         };
         regions.extend(value_region(input, start, end));
+    }
+    for captures in prefixed_credential().captures_iter(input) {
+        let Some(value) = captures.get(1) else {
+            continue;
+        };
+        if looks_opaque(value.as_str()) && is_real_secret_value(value.as_str()) {
+            regions.push(Region::new(
+                value.start(),
+                value.end(),
+                Category::CredentialValue,
+            ));
+        }
     }
     regions
 }
@@ -457,6 +492,19 @@ mod tests {
         ] {
             assert_eq!(spans(input), vec![expected], "missed: {input}");
         }
+    }
+
+    #[test]
+    fn a_credential_word_prefixed_to_an_opaque_value_is_flagged() {
+        let suffix = "000000DSl7KYOs2ASeEz4Z9ws6YaG";
+        for prefix in ["token", "apikey", "secret", "bearer", "key"] {
+            let input = format!("{prefix}_{suffix}");
+            assert!(!detect(&input).is_empty(), "missed {input}");
+        }
+        // A resource prefix is not a credential word, and ordinary prose is not
+        // an opaque value.
+        assert!(detect(&format!("project_{suffix}")).is_empty());
+        assert!(detect("token_bucket_resets_on_the_wrong_boundary").is_empty());
     }
 
     #[test]
