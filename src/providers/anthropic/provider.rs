@@ -71,7 +71,7 @@ impl Provider for AnthropicProvider {
             .post_messages(&request)
             .await
             .map_err(|e| {
-                eprintln!("Anthropic API request error: {e}");
+                crate::log_stderr!("Anthropic API request error: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
 
@@ -86,7 +86,7 @@ impl Provider for AnthropicProvider {
                 Ok(ChatCompletionResponse::NonStream(anthropic_response.into()))
             }
         } else {
-            eprintln!(
+            crate::log_stderr!(
                 "Anthropic API request error: {}",
                 String::from_utf8_lossy(&reply.body)
             );

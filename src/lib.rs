@@ -12,6 +12,7 @@ pub mod openapi;
 pub mod pipelines;
 pub mod policies;
 pub mod providers;
+pub mod redact;
 pub mod routes;
 pub mod state;
 pub mod types;

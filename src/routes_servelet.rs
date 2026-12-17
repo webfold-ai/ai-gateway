@@ -233,7 +233,7 @@ fn tracing_layer() -> impl Fn(BoxHandler) -> BoxHandler + Send + Sync + 'static 
         let handler: BoxHandler = Arc::new(move |req: Request| {
             let inner = Arc::clone(&inner);
             let method = req.method.as_str().to_string();
-            let path = req.uri.path().to_string();
+            let path = crate::redact::redact(req.uri.path());
             Box::pin(async move {
                 let started = std::time::Instant::now();
                 let response = inner(req).await;
@@ -268,7 +268,7 @@ fn metrics_layer(
             Box::pin(async move {
                 let started = std::time::Instant::now();
                 let method = req.method.as_str().to_string();
-                let path = req.uri.path().to_string();
+                let path = crate::redact::redact(req.uri.path());
                 let response = inner(req).await;
                 let status = response.status.as_u16().to_string();
                 let elapsed = started.elapsed().as_secs_f64();

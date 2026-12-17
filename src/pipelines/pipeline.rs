@@ -340,13 +340,16 @@ fn trace_and_stream(
         let mut stream = stream;
         while let Some(result) = stream.next().await {
             yield match result {
-                Ok(chunk) => {
+                Ok(mut chunk) => {
+                    // The client and the trace accumulator both see the redacted chunk.
+                    crate::redact::redact_chunk(&mut chunk);
                     tracer.log_chunk(&chunk);
                     Event::default().json_data(chunk)
                 }
                 Err(e) => {
-                    eprintln!("Error in stream: {e:?}");
-                    tracer.log_error(e.to_string());
+                    let message = crate::redact::redact(&format!("{e:?}"));
+                    crate::log_stderr!("Error in stream: {message}");
+                    tracer.log_error(message);
                     Err(axum::Error::new(e))
                 }
             };
@@ -360,6 +363,9 @@ pub async fn chat_completions(
     Json(payload): Json<ChatCompletionRequest>,
     model_keys: Vec<String>,
 ) -> Result<impl IntoResponse, StatusCode> {
+    // Seam B: the request is redacted before it reaches a model, a trace or a log.
+    let mut payload = payload;
+    crate::redact::redact_chat_request(&mut payload);
     let mut tracer = OtelTracer::start("chat", &payload);
 
     for model_key in model_keys {
@@ -373,12 +379,13 @@ pub async fn chat_completions(
                 .chat_completions(payload.clone())
                 .await
                 .inspect_err(|e| {
-                    eprintln!("Chat completion error for model {model_key}: {e:?}");
+                    crate::log_stderr!("Chat completion error for model {model_key}: {e:?}");
                 })?;
 
             let provider_type = model.provider.r#type();
 
-            if let ChatCompletionResponse::NonStream(completion) = response {
+            if let ChatCompletionResponse::NonStream(mut completion) = response {
+                crate::redact::redact_chat_completion(&mut completion);
                 tracer.log_success(&completion);
                 let mut resp = Json(completion).into_response();
                 inject_provider_header(&mut resp, &provider_type);
@@ -396,7 +403,7 @@ pub async fn chat_completions(
     }
 
     tracer.log_error("No matching model found".to_string());
-    eprintln!("No matching model found for: {}", payload.model);
+    crate::log_stderr!("No matching model found for: {}", payload.model);
     Err(StatusCode::NOT_FOUND)
 }
 
@@ -453,6 +460,7 @@ async fn switchyard_chat_completions(
     verdict_url: Option<Arc<str>>,
     scan_pii: bool,
 ) -> Result<impl IntoResponse, StatusCode> {
+    let mut payload = payload;
     let mut tracer = OtelTracer::start("chat", &payload);
 
     let text = last_user_message_text(&payload);
@@ -482,6 +490,12 @@ async fn switchyard_chat_completions(
         }
         sentryfold::Verdict::Allow => {}
     }
+
+    // Seam B: from here on the request is the redacted one - routing, the decision log, the
+    // trace and the model all see it, and `text` is recomputed from it so the log line cannot
+    // carry the raw form.
+    crate::redact::redact_chat_request(&mut payload);
+    let text = crate::redact::redact(&text);
 
     // Rough estimate (chars/4 plus a flat reply budget), not a real tokenizer — a capability
     // *floor* check for context-window eligibility, not a billing or hard-limit figure.
@@ -552,8 +566,9 @@ async fn switchyard_chat_completions(
     let (model_key, route_why) = match switchyard.route(&need) {
         Destination::Model { endpoint, why } => (endpoint.name, why),
         Destination::Refused { reason } => {
+            let reason = crate::redact::redact(&reason);
             tracer.log_error(reason.clone());
-            eprintln!("switchyard refused: {reason}");
+            crate::log_stderr!("switchyard refused: {reason}");
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
     };
@@ -635,12 +650,13 @@ async fn switchyard_chat_completions(
     };
 
     let response = model.chat_completions(payload).await.inspect_err(|e| {
-        eprintln!("Chat completion error for model {model_key}: {e:?}");
+        crate::log_stderr!("Chat completion error for model {model_key}: {e:?}");
     })?;
 
     let provider_type = model.provider.r#type();
 
-    if let ChatCompletionResponse::NonStream(completion) = response {
+    if let ChatCompletionResponse::NonStream(mut completion) = response {
+        crate::redact::redact_chat_completion(&mut completion);
         tracer.log_success(&completion);
         let mut resp = Json(completion).into_response();
         inject_provider_header(&mut resp, &provider_type);
@@ -704,6 +720,9 @@ pub async fn completions(
     Json(payload): Json<CompletionRequest>,
     model_keys: Vec<String>,
 ) -> impl IntoResponse {
+    // Seam B: the request is redacted before it reaches a model, a trace or a log.
+    let mut payload = payload;
+    crate::redact::redact_completion_request(&mut payload);
     let mut tracer = OtelTracer::start("completion", &payload);
 
     for model_key in model_keys {
@@ -714,7 +733,7 @@ pub async fn completions(
             tracer.set_vendor(&get_vendor_name(&model.provider.r#type()));
 
             let response = model.completions(payload.clone()).await.inspect_err(|e| {
-                eprintln!("Completion error for model {model_key}: {e:?}");
+                crate::log_stderr!("Completion error for model {model_key}: {e:?}");
             })?;
             tracer.log_success(&response);
             let mut resp = Json(response).into_response();
@@ -724,7 +743,7 @@ pub async fn completions(
     }
 
     tracer.log_error("No matching model found".to_string());
-    eprintln!("No matching model found for: {}", payload.model);
+    crate::log_stderr!("No matching model found for: {}", payload.model);
     Err(StatusCode::NOT_FOUND)
 }
 
@@ -733,6 +752,9 @@ pub async fn embeddings(
     Json(payload): Json<EmbeddingsRequest>,
     model_keys: Vec<String>,
 ) -> impl IntoResponse {
+    // Seam B: the request is redacted before it reaches a model, a trace or a log.
+    let mut payload = payload;
+    crate::redact::redact_embeddings_request(&mut payload);
     let mut tracer = OtelTracer::start("embeddings", &payload);
 
     // Phase 1.4 (RFC 0023): pick via the relayfold-backed `ProviderPool` for `payload.model`'s
@@ -753,7 +775,7 @@ pub async fn embeddings(
 
         let start = std::time::Instant::now();
         let response = model.embeddings(payload.clone()).await.inspect_err(|e| {
-            eprintln!("Embeddings error for model {}: {e:?}", model.name);
+            crate::log_stderr!("Embeddings error for model {}: {e:?}", model.name);
         })?;
         // Phase 2.5 (RFC 0023): Ptyktos/the ops stack metrics. The histogram is
         // pre-registered so the first observation creates the buckets; subsequent
@@ -770,7 +792,7 @@ pub async fn embeddings(
     }
 
     tracer.log_error("No matching model found".to_string());
-    eprintln!("No matching model found for: {}", payload.model);
+    crate::log_stderr!("No matching model found for: {}", payload.model);
     Err(StatusCode::NOT_FOUND)
 }
 
