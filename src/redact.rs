@@ -20,11 +20,13 @@
 //! # The vendored core
 //!
 //! The core's entropy, credential-value, connection-string, region and placeholder modules are
-//! vendored under `src/redact/` BYTE-IDENTICAL to telos `conduit/redact` at
-//! `cc6867a949239ba088b4da2e9635826a239ace34` (telos main after PR #33, the ULID fix, and PR #34,
-//! the clock-aware entry point, on top of PR #30's prefixed-KSUID fix and PR #29), so a reviewer
-//! can diff them file by file. `scripts/sync-core-redact.sh <sha>` is the copy procedure: it diffs
-//! the five files against the core at a given sha and copies only the changed ones verbatim.
+//! vendored under `src/redact/` BYTE-IDENTICAL to telos `conduit/redact` at tag **`v0.2.0`** (the
+//! release tag on telos main; it holds PR #29, PR #30's prefixed-KSUID fix, PR #33, the ULID fix,
+//! PR #34, the clock-aware entry point, and PR #36, the compound-identifier fix: an id inside a
+//! compound survives per segment, the fork's environment is a shape, and `ait`/`invite` are a token
+//! class of their own), so a reviewer can diff them file by file. The pin is the tag, never a commit:
+//! `scripts/sync-core-redact.sh --ref <tag>` is the copy procedure - it resolves the tag through git,
+//! diffs the five files against the core at that tag and copies only the changed ones verbatim.
 //! `detector.rs` is the gateway's own (terredactal, Bearer, URL userinfo) and is not part of the
 //! vendored set.
 
@@ -44,7 +46,7 @@ use crate::models::tool_definition::ToolDefinition;
 mod credential;
 mod detector;
 mod dsn;
-// The vendored core is consumed verbatim (byte-identical at the recorded sha), so its lints are
+// The vendored core is consumed verbatim (byte-identical at the recorded tag), so its lints are
 // silenced at the module boundary rather than by editing the copy.
 #[allow(clippy::collapsible_if)]
 pub(crate) mod entropy;
