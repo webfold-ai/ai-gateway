@@ -22,9 +22,6 @@ pub trait RecordSpan {
 pub struct OtelTracer {
     span: BoxedSpan,
     accumulated_completion: Option<ChatCompletion>,
-    /// Whether an upstream usage chunk has been seen: once it has, it is authoritative and
-    /// the per-chunk tokenizer fallback stops adding estimates on top of it.
-    saw_usage: bool,
 }
 
 impl OtelTracer {
@@ -102,7 +99,6 @@ impl OtelTracer {
         Self {
             span,
             accumulated_completion: None,
-            saw_usage: false,
         }
     }
 
@@ -120,29 +116,6 @@ impl OtelTracer {
         }
 
         if let Some(completion) = &mut self.accumulated_completion {
-            // Streamed spend is COUNTED, not voided (item 687): a usage chunk is authoritative
-            // (the provider's own totals), otherwise the tokenizer fallback adds the estimate
-            // for this chunk's content - the same chars/4 shape the routing path uses.
-            if let Some(usage) = &chunk.usage {
-                completion.usage = usage.clone();
-                self.saw_usage = true;
-            } else if !self.saw_usage {
-                let chars: usize = chunk
-                    .choices
-                    .iter()
-                    .filter_map(|choice| choice.delta.content.as_deref())
-                    .map(|content| content.chars().count())
-                    .sum();
-                if chars > 0 {
-                    let tokens = ((chars + 3) / 4).max(1) as u32;
-                    completion.usage.completion_tokens =
-                        completion.usage.completion_tokens.saturating_add(tokens);
-                    completion.usage.total_tokens = completion
-                        .usage
-                        .prompt_tokens
-                        .saturating_add(completion.usage.completion_tokens);
-                }
-            }
             for chunk_choice in &chunk.choices {
                 if let Some(existing_choice) =
                     completion.choices.get_mut(chunk_choice.index as usize)
@@ -191,25 +164,13 @@ impl OtelTracer {
         }
     }
 
-    /// The usage accumulated from the stream so far (the final usage chunk when the provider
-    /// sends one, the tokenizer fallback otherwise).
-    pub fn usage(&self) -> Usage {
-        self.accumulated_completion
-            .as_ref()
-            .map(|completion| completion.usage.clone())
-            .unwrap_or_default()
-    }
-
-    /// Whether [`Self::usage`] is the provider's own figure rather than a fallback estimate.
-    pub fn usage_is_authoritative(&self) -> bool {
-        self.saw_usage
-    }
-
-    /// The served model, as the stream's chunks name it.
-    pub fn served_model(&self) -> Option<String> {
-        self.accumulated_completion
-            .as_ref()
-            .map(|completion| completion.model.clone())
+    /// Set the usage the streamed completion will record on its span. The spend meter owns
+    /// the count (it sees the raw chunks, before the redactor windows them), so the span and
+    /// the budget cannot disagree.
+    pub fn set_usage(&mut self, usage: Usage) {
+        if let Some(completion) = &mut self.accumulated_completion {
+            completion.usage = usage;
+        }
     }
 
     /// Record the spend meter's attributes on the streamed span: the tenant and lane the spend
@@ -517,7 +478,6 @@ mod tests {
         let mut tracer = OtelTracer {
             span: opentelemetry::global::tracer("test").start("test"),
             accumulated_completion: None,
-            saw_usage: false,
         };
 
         // Call set_vendor with different vendor names - this tests the method exists and accepts strings
@@ -530,65 +490,39 @@ mod tests {
         OtelTracer {
             span: opentelemetry::global::tracer("test").start("test"),
             accumulated_completion: None,
-            saw_usage: false,
         }
     }
 
-    fn chunk(content: &str) -> ChatCompletionChunk {
-        use crate::models::streaming::{Choice, ChoiceDelta};
-        let (model,) = ("test-model".to_string(),);
-        ChatCompletionChunk {
+    #[test]
+    fn setting_the_usage_reaches_the_span_completion() {
+        let mut tracer = tracer();
+        // No accumulated completion yet: setting usage is a no-op, not a panic.
+        tracer.set_usage(Usage::default());
+        let chunk = ChatCompletionChunk {
             id: "c1".into(),
-            choices: vec![Choice {
-                delta: ChoiceDelta {
-                    content: Some(content.to_string()),
-                    role: None,
-                    tool_calls: None,
-                    reasoning: None,
-                },
-                finish_reason: None,
-                index: 0,
-                logprobs: None,
-            }],
+            choices: vec![],
             created: 0,
-            model,
+            model: String::new(),
             service_tier: None,
             system_fingerprint: None,
             usage: None,
-        }
-    }
-
-    fn usage_chunk(prompt: u32, completion: u32) -> ChatCompletionChunk {
-        let mut chunk = chunk("");
-        chunk.usage = Some(Usage {
-            prompt_tokens: prompt,
-            completion_tokens: completion,
-            total_tokens: prompt + completion,
+        };
+        tracer.log_chunk(&chunk);
+        tracer.set_usage(Usage {
+            prompt_tokens: 7,
+            completion_tokens: 3,
+            total_tokens: 10,
             ..Default::default()
         });
-        chunk
-    }
-
-    #[test]
-    fn streamed_chunks_accumulate_the_tokenizer_fallback() {
-        let mut tracer = tracer();
-        tracer.log_chunk(&chunk("abcd"));
-        tracer.log_chunk(&chunk("abcdefgh"));
-        // chars/4 rounded up: 1 + 2
-        assert_eq!(tracer.usage().completion_tokens, 3);
-        assert!(!tracer.usage_is_authoritative());
-    }
-
-    #[test]
-    fn a_usage_chunk_is_authoritative_and_stops_the_fallback() {
-        let mut tracer = tracer();
-        tracer.log_chunk(&chunk("abcd"));
-        tracer.log_chunk(&usage_chunk(10, 5));
-        tracer.log_chunk(&chunk("abcdefgh"));
-        assert_eq!(tracer.usage().prompt_tokens, 10);
-        assert_eq!(tracer.usage().completion_tokens, 5);
-        assert_eq!(tracer.usage().total_tokens, 15);
-        assert!(tracer.usage_is_authoritative());
+        assert_eq!(
+            tracer
+                .accumulated_completion
+                .as_ref()
+                .unwrap()
+                .usage
+                .total_tokens,
+            10
+        );
     }
 
     #[test]

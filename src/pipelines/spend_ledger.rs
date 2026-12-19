@@ -16,6 +16,7 @@
 
 use crate::auth::AuthedCredential;
 use crate::models::chat::ChatCompletion;
+use crate::models::streaming::ChatCompletionChunk;
 use crate::models::usage::Usage;
 use crate::pipelines::app_metrics;
 use crate::pipelines::budget::{Budget, BudgetConfig, BudgetId, BudgetRefusal, LANE_HEADER};
@@ -132,6 +133,9 @@ pub struct StreamMeter {
     recorded_prompt: u32,
     recorded_completion: u32,
     served: String,
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    saw_usage: bool,
 }
 
 impl StreamMeter {
@@ -142,24 +146,63 @@ impl StreamMeter {
             recorded_prompt: 0,
             recorded_completion: 0,
             served: String::new(),
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            saw_usage: false,
         }
     }
 
-    /// Count and charge what has been streamed so far. `Err` means the ceiling was crossed:
-    /// the tokens are already counted in metrics, the admitted spend is charged, and the
-    /// caller must cut the stream with the typed refusal.
-    pub fn settle(&mut self, tracer: &mut OtelTracer) -> Result<(), BudgetRefusal> {
-        let usage: Usage = tracer.usage();
-        let authoritative = tracer.usage_is_authoritative();
-        let prompt = if authoritative {
-            usage.prompt_tokens
-        } else {
-            usage.prompt_tokens.max(self.spend.prompt_tokens_fallback)
-        };
-        let completion = usage.completion_tokens;
-        if let Some(served) = tracer.served_model() {
-            self.served = served;
+    /// Fold one RAW upstream chunk into the token count, before the redactor windows its
+    /// content (counting the emitted text would undercount: the redactor deliberately holds a
+    /// tail back). A provider usage chunk is authoritative; otherwise the per-chunk fallback
+    /// (chars / 4, at least one token) counts the completion as it is generated.
+    pub fn observe(&mut self, chunk: &ChatCompletionChunk) {
+        if !chunk.model.is_empty() {
+            self.served = chunk.model.clone();
         }
+        if let Some(usage) = &chunk.usage {
+            self.prompt_tokens = usage.prompt_tokens;
+            self.completion_tokens = usage.completion_tokens;
+            self.saw_usage = true;
+        } else if !self.saw_usage {
+            let chars: usize = chunk
+                .choices
+                .iter()
+                .filter_map(|choice| choice.delta.content.as_deref())
+                .map(|content| content.chars().count())
+                .sum();
+            if chars > 0 {
+                self.completion_tokens = self
+                    .completion_tokens
+                    .saturating_add(((chars + 3) / 4).max(1) as u32);
+            }
+        }
+    }
+
+    /// The usage the span records: the provider's own figures when it sent a usage chunk,
+    /// otherwise the fallback with the request's prompt estimate.
+    fn usage(&self) -> Usage {
+        let prompt = if self.saw_usage {
+            self.prompt_tokens
+        } else {
+            self.prompt_tokens.max(self.spend.prompt_tokens_fallback)
+        };
+        Usage {
+            prompt_tokens: prompt,
+            completion_tokens: self.completion_tokens,
+            total_tokens: prompt.saturating_add(self.completion_tokens),
+            ..Default::default()
+        }
+    }
+
+    /// Put the meter's count on the span and charge the delta. `Err` means the ceiling was
+    /// crossed: the tokens are already counted in metrics, the admitted spend is charged, and
+    /// the caller must cut the stream with the typed refusal.
+    pub fn settle(&mut self, tracer: &mut OtelTracer) -> Result<(), BudgetRefusal> {
+        let usage = self.usage();
+        tracer.set_usage(usage.clone());
+        let prompt = usage.prompt_tokens;
+        let completion = usage.completion_tokens;
 
         let delta_prompt = prompt.saturating_sub(self.recorded_prompt);
         let delta_completion = completion.saturating_sub(self.recorded_completion);
@@ -217,6 +260,7 @@ impl StreamMeter {
 
     /// The stream ended (or was cut): make sure the span carries the final figures.
     pub fn finish(&mut self, tracer: &mut OtelTracer) {
+        tracer.set_usage(self.usage());
         tracer.record_stream_attributes(
             self.spend.id.tenant(),
             self.spend.id.lane(),
@@ -442,5 +486,68 @@ mod tests {
             .expect_err("over the ceiling");
         assert_eq!(refusal.error.kind, BUDGET_EXCEEDED);
         assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 0);
+    }
+
+    fn chunk(content: &str) -> ChatCompletionChunk {
+        use crate::models::streaming::{Choice, ChoiceDelta};
+        let (model,) = ("stream-model".to_string(),);
+        ChatCompletionChunk {
+            id: "s1".into(),
+            choices: vec![Choice {
+                delta: ChoiceDelta {
+                    content: Some(content.to_string()),
+                    role: None,
+                    tool_calls: None,
+                    reasoning: None,
+                },
+                finish_reason: None,
+                index: 0,
+                logprobs: None,
+            }],
+            created: 0,
+            model,
+            service_tier: None,
+            system_fingerprint: None,
+            usage: None,
+        }
+    }
+
+    fn stream_spend() -> StreamSpend {
+        let ledger = ledger(100, 1000);
+        StreamSpend {
+            id: BudgetId::new("acme", None),
+            budget: ledger.budget().clone(),
+            metrics: Arc::new(Registry::new()),
+            prompt_tokens_fallback: 0,
+        }
+    }
+
+    #[test]
+    fn the_meter_counts_the_raw_fallback_not_the_windowed_text() {
+        let mut meter = StreamMeter::new(stream_spend());
+        meter.observe(&chunk("abcd"));
+        meter.observe(&chunk("abcdefgh"));
+        // chars/4 rounded up: 1 + 2
+        assert_eq!(meter.usage().completion_tokens, 3);
+        assert!(!meter.saw_usage);
+    }
+
+    #[test]
+    fn a_usage_chunk_is_authoritative_and_stops_the_fallback() {
+        let mut meter = StreamMeter::new(stream_spend());
+        meter.observe(&chunk("abcd"));
+        let mut usage_chunk = chunk("");
+        usage_chunk.usage = Some(Usage {
+            prompt_tokens: 7,
+            completion_tokens: 3,
+            total_tokens: 10,
+            ..Default::default()
+        });
+        meter.observe(&usage_chunk);
+        meter.observe(&chunk("abcdefgh"));
+        assert_eq!(meter.usage().prompt_tokens, 7);
+        assert_eq!(meter.usage().completion_tokens, 3);
+        assert_eq!(meter.usage().total_tokens, 10);
+        assert!(meter.saw_usage);
     }
 }

@@ -362,8 +362,7 @@ fn trace_and_stream(
         let mut refused = false;
         while let Some(result) = stream.next().await {
             match result {
-                Ok(mut chunk) => {
-                    redactor.push_chunk(&mut chunk);
+                Ok(chunk) => {
                     if let Some(previous) = pending.take() {
                         tracer.log_chunk(&previous);
                         if let Some(m) = meter.as_mut()
@@ -373,11 +372,23 @@ fn trace_and_stream(
                             // counted and charged, and the client gets the typed refusal, not a
                             // silently truncated body.
                             refused = true;
+                            tracer.log_error(format!(
+                                "budget refused: {}",
+                                refusal.error.budget_id
+                            ));
                             yield Event::default().event("error").json_data(refusal);
                             break;
                         }
                         yield Event::default().json_data(previous);
                     }
+                    // Count the RAW chunk before the redactor windows it: the redactor
+                    // deliberately holds a tail back, so counting the emitted text would
+                    // undercount until the stream ends.
+                    if let Some(m) = meter.as_mut() {
+                        m.observe(&chunk);
+                    }
+                    let mut chunk = chunk;
+                    redactor.push_chunk(&mut chunk);
                     pending = Some(chunk);
                 }
                 Err(e) => {
@@ -419,6 +430,10 @@ fn trace_and_stream(
                 tracer.log_chunk(&last);
                 let cut = if let Some(m) = meter.as_mut() {
                     if let Err(refusal) = m.settle(&mut tracer) {
+                        tracer.log_error(format!(
+                            "budget refused: {}",
+                            refusal.error.budget_id
+                        ));
                         yield Event::default().event("error").json_data(refusal);
                         true
                     } else {

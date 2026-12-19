@@ -393,7 +393,7 @@ mod tests {
         let row = budget.snapshot(&id).expect("row exists");
         assert_eq!(row.spent_cents, 3);
         assert_eq!(row.limit_cents, 10);
-        assert_eq!(row.admitted, 1);
+        assert_eq!(row.admitted, 2, "the op count: RecordPending + AdmitSpend");
     }
 
     #[test]
