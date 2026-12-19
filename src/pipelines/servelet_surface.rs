@@ -159,7 +159,10 @@ async fn chat_completions(state: Arc<AppState>, req: Request) -> Response {
     };
     let registry = state.model_registry();
     let streaming = payload.stream == Some(true);
-    let outcome = pipeline::chat_completions(State(registry), Json(payload), models).await;
+    // The servelet surface has no spend-ledger middleware (the budget gate is axum-stack
+    // wiring, item 687); it is not the served surface, so it admits without a meter rather
+    // than pretending to have one.
+    let outcome = pipeline::chat_completions(State(registry), None, Json(payload), models).await;
     match outcome {
         Ok(response) => {
             let response = response.into_response();

@@ -106,6 +106,15 @@ pipelines:
             - gpt-4-azure
             - claude-3-5-sonnet
             - gemini-1.5-flash
+      # Per-tenant / per-lane budget gate and spend meter (Optional).
+      # - spend-ledger:
+      #     limit_cents: 5000              # default ceiling per tenant; 0 is fail-closed
+      #     tenant_limits:                 # per-tenant overrides of the ceiling
+      #       acme: 20000
+      #     cost_cents_per_1k_tokens: 2    # operator-set price; no pricing table is invented
+      #     currency: USD
+      #     window_seconds: 86400          # budget window; omit or 0 to never reset
+      #     open_mode: false               # LOCAL DEV ONLY: admit requests that carry no tenant
 
   # Pipeline for text completions
   - name: completions

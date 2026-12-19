@@ -3400,6 +3400,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
+ "pii-core",
  "regex",
  "relayfold 0.1.0 (git+https://github.com/Ptyktos/relayfold?rev=afed0355a5b51777b085473a29720d35ecdf671d)",
  "reqwest 0.12.28",

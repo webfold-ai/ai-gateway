@@ -67,13 +67,108 @@ impl PerTenantQuota {
             .or_insert_with(|| TenantState::new(self.default_limit));
         let (next_state, decision) = quota::decide(row.quota, op, cost);
         row.quota = next_state;
-        match (op, decision) {
-            (_, Decision::Admit) if matches!(op, Op::VoidSpend) => row.voided += 1,
-            (_, Decision::Admit) => row.admitted += 1,
-            (_, Decision::Deny { .. }) => row.denied += 1,
-            (_, Decision::Skip) => {}
+        // The observation counters count SPENDS, not kernel ops: a pending record is not an
+        // admission, and a void is not one either.
+        match op {
+            Op::AdmitSpend => match decision {
+                Decision::Admit => row.admitted += 1,
+                Decision::Deny { .. } => row.denied += 1,
+                Decision::Skip => {}
+            },
+            Op::VoidSpend => match decision {
+                Decision::Admit => row.voided += 1,
+                Decision::Deny { .. } => row.denied += 1,
+                Decision::Skip => {}
+            },
+            _ => {}
         }
         decision
+    }
+
+    /// Ensure a tenant row exists with `limit`, returning it. A row whose configured ceiling
+    /// changed keeps its `spent` and adopts the new ceiling, never below what is already spent
+    /// (the kernel's well-formedness): a ceiling lowered under the current spend therefore
+    /// locks the budget until its window resets, rather than panicking or forgiving the spend.
+    pub fn ensure(&self, tenant: &str, limit: u64) -> TenantState {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let row = guard
+            .entry(tenant.to_string())
+            .or_insert_with(|| TenantState::new(limit));
+        if row.quota.limit != limit {
+            row.quota.limit = limit.max(row.quota.spent);
+        }
+        row.clone()
+    }
+
+    /// Reset one tenant's budget window: spent and pending to zero, ceiling to `limit`.
+    pub fn reset(&self, tenant: &str, limit: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let row = guard
+            .entry(tenant.to_string())
+            .or_insert_with(|| TenantState::new(limit));
+        row.quota = State::new(0, limit, 0);
+    }
+
+    /// Apply one op across several rows **atomically**. `AdmitSpend` is all-or-nothing: either
+    /// every row has a pending slot and room for `cost`, or no row changes at all (the caller
+    /// owns the pending slots and must void them on denial). Every row's transition is still the
+    /// kernel's own [`quota::decide`], never a re-implementation.
+    pub fn apply_all(&self, rows: &[(&str, u64)], op: Op, cost: Cost) -> Decision {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        for (key, limit) in rows {
+            let row = guard
+                .entry((*key).to_string())
+                .or_insert_with(|| TenantState::new(*limit));
+            if row.quota.limit != *limit {
+                row.quota.limit = (*limit).max(row.quota.spent);
+            }
+        }
+        match op {
+            Op::AdmitSpend => {
+                let mut overage = 0u64;
+                let mut admissible = true;
+                for (key, _) in rows {
+                    let row = guard.get(*key).expect("ensured above");
+                    if row.quota.pending == 0 {
+                        admissible = false;
+                        break;
+                    }
+                    let next = row.quota.spent.saturating_add(cost);
+                    if next > row.quota.limit {
+                        admissible = false;
+                        overage = overage.max(next - row.quota.limit);
+                    }
+                }
+                if !admissible {
+                    return Decision::Deny { overage };
+                }
+                for (key, _) in rows {
+                    let row = guard.get_mut(*key).expect("ensured above");
+                    let (next, decision) = quota::decide(row.quota, Op::AdmitSpend, cost);
+                    debug_assert_eq!(decision, Decision::Admit);
+                    row.quota = next;
+                    row.admitted += 1;
+                }
+                Decision::Admit
+            }
+            _ => {
+                let mut last = Decision::Skip;
+                for (key, _) in rows {
+                    let row = guard.get_mut(*key).expect("ensured above");
+                    let (next, decision) = quota::decide(row.quota, op, cost);
+                    row.quota = next;
+                    if op == Op::VoidSpend {
+                        match decision {
+                            Decision::Admit => row.voided += 1,
+                            Decision::Deny { .. } => row.denied += 1,
+                            Decision::Skip => {}
+                        }
+                    }
+                    last = decision;
+                }
+                last
+            }
+        }
     }
 
     /// Read the current state for one tenant without mutating anything.
@@ -136,7 +231,10 @@ mod tests {
         assert_eq!(decision, Decision::Admit);
         let row = q.snapshot("acme").unwrap();
         assert_eq!(row.quota.spent, 30);
-        assert_eq!(row.admitted, 2);
+        assert_eq!(
+            row.admitted, 1,
+            "only the admitted spend counts, not the pending record"
+        );
     }
 
     #[test]
@@ -190,5 +288,51 @@ mod tests {
         q.apply("globex", Op::RecordPending, 0);
         let all = q.snapshot_all();
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn apply_all_admits_every_row_or_none() {
+        let q = PerTenantQuota::new(100);
+        let rows = [("a", 100u64), ("b", 5u64)];
+        for (key, _) in rows {
+            q.apply(key, Op::RecordPending, 0);
+        }
+        // b has room for 10? no: 5 is its ceiling, so the whole admission is refused.
+        let decision = q.apply_all(&rows, Op::AdmitSpend, 10);
+        assert!(matches!(decision, Decision::Deny { .. }));
+        assert_eq!(
+            q.snapshot("a").unwrap().quota.spent,
+            0,
+            "a must not advance either"
+        );
+        assert_eq!(q.snapshot("b").unwrap().quota.spent, 0);
+        assert_eq!(
+            q.snapshot("a").unwrap().quota.pending,
+            1,
+            "pending is left to the caller"
+        );
+
+        for (key, _) in rows {
+            q.apply(key, Op::VoidSpend, 0);
+        }
+        for (key, _) in rows {
+            q.apply(key, Op::RecordPending, 0);
+        }
+        assert_eq!(q.apply_all(&rows, Op::AdmitSpend, 5), Decision::Admit);
+        assert_eq!(q.snapshot("a").unwrap().quota.spent, 5);
+        assert_eq!(q.snapshot("b").unwrap().quota.spent, 5);
+    }
+
+    #[test]
+    fn ensure_never_lowers_a_ceiling_below_the_spend() {
+        let q = PerTenantQuota::new(100);
+        q.apply("acme", Op::RecordPending, 0);
+        q.apply("acme", Op::AdmitSpend, 40);
+        // A config reload lowers the ceiling to 10: the kernel's well-formedness wins, so the
+        // row is locked at the existing spend rather than panicking or forgiving it.
+        let row = q.ensure("acme", 10);
+        assert_eq!(row.quota.spent, 40);
+        assert_eq!(row.quota.limit, 40);
+        assert!(row.quota.is_well_formed());
     }
 }
