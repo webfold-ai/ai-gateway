@@ -213,11 +213,18 @@ impl OtelTracer {
     }
 
     /// Record the spend meter's attributes on the streamed span: the tenant and lane the spend
-    /// is charged to, the cost estimate and the streamed marker. Together with
-    /// [`RecordSpan for Usage`] (prompt/completion/total) and the response model this is the
-    /// same span shape a non-streamed completion gets.
-    pub fn record_stream_attributes(&mut self, tenant: &str, lane: Option<&str>, cost_cents: u64) {
-        for attribute in stream_attributes(tenant, lane, cost_cents) {
+    /// is charged to, the effective usage, the cost estimate and the streamed marker. The usage
+    /// attributes are the same keys [`RecordSpan for Usage`] writes on a non-streamed span, so a
+    /// streamed span has the same shape (and carries the tokenizer fallback when the provider
+    /// sent no usage chunk).
+    pub fn record_stream_attributes(
+        &mut self,
+        tenant: &str,
+        lane: Option<&str>,
+        cost_cents: u64,
+        usage: &Usage,
+    ) {
+        for attribute in stream_attributes(tenant, lane, cost_cents, usage) {
             match attribute {
                 StreamAttribute::Text(key, value) => {
                     self.span.set_attribute(KeyValue::new(key, value))
@@ -462,17 +469,29 @@ pub enum StreamAttribute {
 }
 
 /// The attributes the streamed spend path adds to the span, matching the non-streamed shape:
-/// the served model and the usage attributes come from the accumulated completion, these are
-/// the budget-side ones.
+/// the usage figures (the same keys [`RecordSpan for Usage`] writes) plus the budget-side ones.
 pub fn stream_attributes(
     tenant: &str,
     lane: Option<&str>,
     cost_cents: u64,
+    usage: &Usage,
 ) -> Vec<StreamAttribute> {
     let mut attributes = vec![StreamAttribute::Text("webfold.tenant", tenant.to_string())];
     if let Some(lane) = lane {
         attributes.push(StreamAttribute::Text("webfold.lane", lane.to_string()));
     }
+    attributes.push(StreamAttribute::Int(
+        "gen_ai.usage.prompt_tokens",
+        i64::from(usage.prompt_tokens),
+    ));
+    attributes.push(StreamAttribute::Int(
+        "gen_ai.usage.completion_tokens",
+        i64::from(usage.completion_tokens),
+    ));
+    attributes.push(StreamAttribute::Int(
+        "gen_ai.usage.total_tokens",
+        i64::from(usage.total_tokens),
+    ));
     attributes.push(StreamAttribute::Int(
         "gen_ai.usage.cost_estimate_cents",
         cost_cents as i64,
@@ -592,17 +611,26 @@ mod tests {
     }
 
     #[test]
-    fn streamed_span_attributes_name_the_tenant_lane_and_cost() {
+    fn streamed_span_attributes_name_the_tenant_lane_usage_and_cost() {
+        let usage = Usage {
+            prompt_tokens: 4,
+            completion_tokens: 2,
+            total_tokens: 6,
+            ..Default::default()
+        };
         assert_eq!(
-            stream_attributes("acme", Some("eu-1"), 7),
+            stream_attributes("acme", Some("eu-1"), 7, &usage),
             vec![
                 StreamAttribute::Text("webfold.tenant", "acme".into()),
                 StreamAttribute::Text("webfold.lane", "eu-1".into()),
+                StreamAttribute::Int("gen_ai.usage.prompt_tokens", 4),
+                StreamAttribute::Int("gen_ai.usage.completion_tokens", 2),
+                StreamAttribute::Int("gen_ai.usage.total_tokens", 6),
                 StreamAttribute::Int("gen_ai.usage.cost_estimate_cents", 7),
                 StreamAttribute::Bool("gen_ai.usage.streamed", true),
             ]
         );
-        let no_lane = stream_attributes("acme", None, 0);
+        let no_lane = stream_attributes("acme", None, 0, &Usage::default());
         assert!(
             !no_lane
                 .iter()

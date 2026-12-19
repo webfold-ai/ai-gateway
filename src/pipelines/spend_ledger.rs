@@ -159,6 +159,12 @@ impl StreamMeter {
         if let Some(served) = tracer.served_model() {
             self.served = served;
         }
+        let effective_usage = Usage {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            total_tokens: prompt.saturating_add(completion),
+            ..Default::default()
+        };
 
         let delta_prompt = prompt.saturating_sub(self.recorded_prompt);
         let delta_completion = completion.saturating_sub(self.recorded_completion);
@@ -206,6 +212,7 @@ impl StreamMeter {
                         self.spend.id.tenant(),
                         self.spend.id.lane(),
                         self.charged_cents,
+                        &effective_usage,
                     );
                     return Err(refusal);
                 }
@@ -215,16 +222,26 @@ impl StreamMeter {
             self.spend.id.tenant(),
             self.spend.id.lane(),
             self.charged_cents,
+            &effective_usage,
         );
         Ok(())
     }
 
     /// The stream ended (or was cut): make sure the span carries the final figures.
     pub fn finish(&mut self, tracer: &mut OtelTracer) {
+        let usage = Usage {
+            prompt_tokens: self.recorded_prompt,
+            completion_tokens: self.recorded_completion,
+            total_tokens: self
+                .recorded_prompt
+                .saturating_add(self.recorded_completion),
+            ..Default::default()
+        };
         tracer.record_stream_attributes(
             self.spend.id.tenant(),
             self.spend.id.lane(),
             self.charged_cents,
+            &usage,
         );
     }
 }

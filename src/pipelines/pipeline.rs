@@ -446,10 +446,12 @@ fn trace_and_stream(
                     }
                 }
         }
+        tracer.streaming_end();
+        // After `streaming_end` so the meter's effective usage (the tokenizer fallback included)
+        // is the final word on the span's usage attributes.
         if let Some(m) = meter.as_mut() {
             m.finish(&mut tracer);
         }
-        tracer.streaming_end();
     }
 }
 
