@@ -95,8 +95,7 @@ impl SpendLedger {
                 id.tenant(),
                 id.lane(),
                 &completion.model,
-                usage.prompt_tokens,
-                usage.completion_tokens,
+                usage,
                 cost,
                 false,
             ),
@@ -165,13 +164,18 @@ impl StreamMeter {
         let delta_completion = completion.saturating_sub(self.recorded_completion);
         self.recorded_prompt = prompt;
         self.recorded_completion = completion;
+        let delta_usage = Usage {
+            prompt_tokens: delta_prompt,
+            completion_tokens: delta_completion,
+            total_tokens: delta_prompt.saturating_add(delta_completion),
+            ..Default::default()
+        };
         app_metrics::record_tokens(
             &self.spend.metrics,
             self.spend.id.tenant(),
             self.spend.id.lane(),
             &self.served,
-            delta_prompt,
-            delta_completion,
+            &delta_usage,
             true,
         );
 

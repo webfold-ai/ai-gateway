@@ -71,8 +71,7 @@ pub fn record_tokens(
     tenant: &str,
     lane: Option<&str>,
     served: &str,
-    prompt_tokens: u32,
-    completion_tokens: u32,
+    usage: &crate::models::usage::Usage,
     streamed: bool,
 ) {
     let lane = lane.unwrap_or("");
@@ -87,7 +86,7 @@ pub fn record_tokens(
             ("streamed", streamed),
             ("kind", "prompt"),
         ],
-        u64::from(prompt_tokens),
+        u64::from(usage.prompt_tokens),
     );
     add_counter(
         registry,
@@ -99,7 +98,7 @@ pub fn record_tokens(
             ("streamed", streamed),
             ("kind", "completion"),
         ],
-        u64::from(completion_tokens),
+        u64::from(usage.completion_tokens),
     );
 }
 
@@ -132,20 +131,11 @@ pub fn record_spend(
     tenant: &str,
     lane: Option<&str>,
     served: &str,
-    prompt_tokens: u32,
-    completion_tokens: u32,
+    usage: &crate::models::usage::Usage,
     cost_cents: u64,
     streamed: bool,
 ) {
-    record_tokens(
-        registry,
-        tenant,
-        lane,
-        served,
-        prompt_tokens,
-        completion_tokens,
-        streamed,
-    );
+    record_tokens(registry, tenant, lane, served, usage, streamed);
     record_spend_cents(registry, tenant, lane, served, cost_cents, streamed);
 }
 
@@ -300,7 +290,13 @@ mod tests {
     #[test]
     fn spend_counters_carry_the_tenant_lane_model_and_stream_labels() {
         let registry = Arc::new(Registry::new());
-        record_spend(&registry, "acme", Some("eu-1"), "gpt-x", 7, 3, 5, true);
+        let usage = crate::models::usage::Usage {
+            prompt_tokens: 7,
+            completion_tokens: 3,
+            total_tokens: 10,
+            ..Default::default()
+        };
+        record_spend(&registry, "acme", Some("eu-1"), "gpt-x", &usage, 5, true);
         let rendered = registry.render();
         for expected in [
             "ptyktos_gateway_spend_cents_total{",

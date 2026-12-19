@@ -134,7 +134,7 @@ impl OtelTracer {
                     .map(|content| content.chars().count())
                     .sum();
                 if chars > 0 {
-                    let tokens = ((chars + 3) / 4).max(1) as u32;
+                    let tokens = chars.div_ceil(4).max(1) as u32;
                     completion.usage.completion_tokens =
                         completion.usage.completion_tokens.saturating_add(tokens);
                     completion.usage.total_tokens = completion

@@ -396,8 +396,8 @@ fn trace_and_stream(
                 }
             }
         }
-        if !refused {
-            if let Some(mut last) = pending_redacted {
+        if !refused
+            && let Some(mut last) = pending_redacted {
                 let unplaced = redactor.finish_chunk(&mut last);
                 // A usage-only final chunk has no choice to carry the window's tail; emit it in a
                 // chunk of its own so the client's text is never truncated.
@@ -445,7 +445,6 @@ fn trace_and_stream(
                         yield Event::default().json_data(tail);
                     }
                 }
-            }
         }
         if let Some(m) = meter.as_mut() {
             m.finish(&mut tracer);

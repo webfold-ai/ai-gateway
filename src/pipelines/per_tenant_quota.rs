@@ -157,13 +157,12 @@ impl PerTenantQuota {
                     let row = guard.get_mut(*key).expect("ensured above");
                     let (next, decision) = quota::decide(row.quota, op, cost);
                     row.quota = next;
-                    match op {
-                        Op::VoidSpend => match decision {
+                    if op == Op::VoidSpend {
+                        match decision {
                             Decision::Admit => row.voided += 1,
                             Decision::Deny { .. } => row.denied += 1,
                             Decision::Skip => {}
-                        },
-                        _ => {}
+                        }
                     }
                     last = decision;
                 }
