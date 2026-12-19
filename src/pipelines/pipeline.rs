@@ -355,7 +355,11 @@ fn trace_and_stream(
         // that straddles two chunks intact. The redactor holds a window back, and this loop
         // emits one chunk behind so the last chunk can drain the window before it is sent.
         let mut redactor = crate::redact::StreamRedactor::new();
-        let mut pending: Option<ChatCompletionChunk> = None;
+        // Two views of the same chunk, kept one behind: `pending_raw` is what the provider sent
+        // (the tracer counts ITS usage - the redactor's window must not change token
+        // accounting), `pending_redacted` is what the client may see.
+        let mut pending_raw: Option<ChatCompletionChunk> = None;
+        let mut pending_redacted: Option<ChatCompletionChunk> = None;
         // The spend meter: one budget charge per emitted chunk, reconciled with the tracer's
         // accumulated usage (the provider's final usage chunk, or the per-chunk fallback).
         let mut meter = spend.map(StreamMeter::new);
@@ -363,8 +367,9 @@ fn trace_and_stream(
         while let Some(result) = stream.next().await {
             match result {
                 Ok(mut chunk) => {
+                    let raw = chunk.clone();
                     redactor.push_chunk(&mut chunk);
-                    if let Some(previous) = pending.take() {
+                    if let Some(previous) = pending_raw.take() {
                         tracer.log_chunk(&previous);
                         if let Some(m) = meter.as_mut()
                             && let Err(refusal) = m.settle(&mut tracer)
@@ -376,9 +381,12 @@ fn trace_and_stream(
                             yield Event::default().event("error").json_data(refusal);
                             break;
                         }
+                    }
+                    if let Some(previous) = pending_redacted.take() {
                         yield Event::default().json_data(previous);
                     }
-                    pending = Some(chunk);
+                    pending_raw = Some(raw);
+                    pending_redacted = Some(chunk);
                 }
                 Err(e) => {
                     let message = crate::redact::redact(&format!("{e:?}"));
@@ -389,7 +397,7 @@ fn trace_and_stream(
             }
         }
         if !refused {
-            if let Some(mut last) = pending {
+            if let Some(mut last) = pending_redacted {
                 let unplaced = redactor.finish_chunk(&mut last);
                 // A usage-only final chunk has no choice to carry the window's tail; emit it in a
                 // chunk of its own so the client's text is never truncated.
@@ -416,7 +424,11 @@ fn trace_and_stream(
                         usage: None,
                     }
                 });
-                tracer.log_chunk(&last);
+                // The raw last chunk already carries the tail's content, so only it is logged
+                // for usage; the redacted tail is emitted but never counted twice.
+                if let Some(raw) = pending_raw.take() {
+                    tracer.log_chunk(&raw);
+                }
                 let cut = if let Some(m) = meter.as_mut() {
                     if let Err(refusal) = m.settle(&mut tracer) {
                         yield Event::default().event("error").json_data(refusal);
@@ -430,10 +442,6 @@ fn trace_and_stream(
                 if !cut {
                     yield Event::default().json_data(last);
                     if let Some(tail) = tail {
-                        tracer.log_chunk(&tail);
-                        if let Some(m) = meter.as_mut() {
-                            let _ = m.settle(&mut tracer);
-                        }
                         yield Event::default().json_data(tail);
                     }
                 }

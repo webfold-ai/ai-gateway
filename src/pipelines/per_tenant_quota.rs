@@ -67,11 +67,20 @@ impl PerTenantQuota {
             .or_insert_with(|| TenantState::new(self.default_limit));
         let (next_state, decision) = quota::decide(row.quota, op, cost);
         row.quota = next_state;
-        match (op, decision) {
-            (_, Decision::Admit) if matches!(op, Op::VoidSpend) => row.voided += 1,
-            (_, Decision::Admit) => row.admitted += 1,
-            (_, Decision::Deny { .. }) => row.denied += 1,
-            (_, Decision::Skip) => {}
+        // The observation counters count SPENDS, not kernel ops: a pending record is not an
+        // admission, and a void is not one either.
+        match op {
+            Op::AdmitSpend => match decision {
+                Decision::Admit => row.admitted += 1,
+                Decision::Deny { .. } => row.denied += 1,
+                Decision::Skip => {}
+            },
+            Op::VoidSpend => match decision {
+                Decision::Admit => row.voided += 1,
+                Decision::Deny { .. } => row.denied += 1,
+                Decision::Skip => {}
+            },
+            _ => {}
         }
         decision
     }
@@ -148,10 +157,13 @@ impl PerTenantQuota {
                     let row = guard.get_mut(*key).expect("ensured above");
                     let (next, decision) = quota::decide(row.quota, op, cost);
                     row.quota = next;
-                    match decision {
-                        Decision::Admit => row.admitted += 1,
-                        Decision::Deny { .. } => row.denied += 1,
-                        Decision::Skip => {}
+                    match op {
+                        Op::VoidSpend => match decision {
+                            Decision::Admit => row.voided += 1,
+                            Decision::Deny { .. } => row.denied += 1,
+                            Decision::Skip => {}
+                        },
+                        _ => {}
                     }
                     last = decision;
                 }
@@ -220,7 +232,10 @@ mod tests {
         assert_eq!(decision, Decision::Admit);
         let row = q.snapshot("acme").unwrap();
         assert_eq!(row.quota.spent, 30);
-        assert_eq!(row.admitted, 2);
+        assert_eq!(
+            row.admitted, 1,
+            "only the admitted spend counts, not the pending record"
+        );
     }
 
     #[test]
