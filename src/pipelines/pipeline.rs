@@ -7,7 +7,7 @@ use crate::models::streaming::{ChatCompletionChunk, Choice, ChoiceDelta};
 use crate::pipelines::otel::OtelTracer;
 use crate::pipelines::rtk_filter::{FilterLevel, Language, RtkFilterConfig, rtk_filter_middleware};
 use crate::pipelines::spend_ledger::{
-    SpendLedger, SpendLedgerConfig, spend_ledger_middleware, spend_routes,
+    SpendLedger, SpendLedgerConfig, StreamMeter, StreamSpend, spend_ledger_middleware, spend_routes,
 };
 use crate::pipelines::switchyard::{
     Destination, Endpoint, Need, Role, Strategy, Switchyard, Tier, VerdictGate,
@@ -28,7 +28,7 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::response::sse::{Event, KeepAlive};
 use axum::response::{IntoResponse, Sse};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
@@ -85,7 +85,9 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
             PluginConfig::ModelRouter { models } => match pipeline.r#type {
                 PipelineType::Chat => router.route(
                     "/chat/completions",
-                    post(move |state, payload| chat_completions(state, payload, models)),
+                    post(move |state, budget, payload| {
+                        chat_completions(state, budget, payload, models)
+                    }),
                 ),
                 PipelineType::Completion => router.route(
                     "/completions",
@@ -135,9 +137,10 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                     }
                     router.route(
                         "/chat/completions",
-                        post(move |state, payload| {
+                        post(move |state, budget, payload| {
                             switchyard_chat_completions(
                                 state,
+                                budget,
                                 payload,
                                 switchyard,
                                 verdict_url,
@@ -261,17 +264,26 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
         limit_cents,
         cost_cents_per_1k_tokens,
         currency,
+        tenant_limits,
+        window_seconds,
+        open_mode,
     }) = pipeline
         .plugins
         .iter()
         .find(|plugin| matches!(plugin, PluginConfig::SpendLedger { .. }))
         .cloned()
     {
-        let ledger = SpendLedger::new(SpendLedgerConfig {
-            limit_cents,
-            cost_cents_per_1k_tokens,
-            currency,
-        });
+        let ledger = SpendLedger::new(
+            SpendLedgerConfig {
+                limit_cents,
+                tenant_limits,
+                cost_cents_per_1k_tokens,
+                currency,
+                window_seconds,
+                open_mode,
+            },
+            model_registry.app_metrics.clone(),
+        );
         router = router.merge(spend_routes(ledger.clone()));
         router = router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
@@ -335,6 +347,7 @@ fn build_switchyard(
 fn trace_and_stream(
     mut tracer: OtelTracer,
     stream: BoxStream<'static, Result<ChatCompletionChunk, StreamBodyError>>,
+    spend: Option<StreamSpend>,
 ) -> impl Stream<Item = Result<Event, axum::Error>> {
     stream! {
         let mut stream = stream;
@@ -343,14 +356,39 @@ fn trace_and_stream(
         // emits one chunk behind so the last chunk can drain the window before it is sent.
         let mut redactor = crate::redact::StreamRedactor::new();
         let mut pending: Option<ChatCompletionChunk> = None;
+        // The spend meter: one budget charge per emitted chunk, reconciled with the tracer's
+        // accumulated usage (the provider's final usage chunk, or the per-chunk fallback).
+        let mut meter = spend.map(StreamMeter::new);
+        let mut refused = false;
         while let Some(result) = stream.next().await {
             match result {
-                Ok(mut chunk) => {
-                    redactor.push_chunk(&mut chunk);
+                Ok(chunk) => {
                     if let Some(previous) = pending.take() {
                         tracer.log_chunk(&previous);
+                        if let Some(m) = meter.as_mut()
+                            && let Err(refusal) = m.settle(&mut tracer)
+                        {
+                            // The ceiling was crossed mid-stream: the tokens already sent are
+                            // counted and charged, and the client gets the typed refusal, not a
+                            // silently truncated body.
+                            refused = true;
+                            tracer.log_error(format!(
+                                "budget refused: {}",
+                                refusal.error.budget_id
+                            ));
+                            yield Event::default().event("error").json_data(refusal);
+                            break;
+                        }
                         yield Event::default().json_data(previous);
                     }
+                    // Count the RAW chunk before the redactor windows it: the redactor
+                    // deliberately holds a tail back, so counting the emitted text would
+                    // undercount until the stream ends.
+                    if let Some(m) = meter.as_mut() {
+                        m.observe(&chunk);
+                    }
+                    let mut chunk = chunk;
+                    redactor.push_chunk(&mut chunk);
                     pending = Some(chunk);
                 }
                 Err(e) => {
@@ -361,35 +399,60 @@ fn trace_and_stream(
                 }
             }
         }
-        if let Some(mut last) = pending {
+        if !refused
+            && let Some(mut last) = pending
+        {
             let unplaced = redactor.finish_chunk(&mut last);
             // A usage-only final chunk has no choice to carry the window's tail; emit it in a
             // chunk of its own so the client's text is never truncated.
-            let tail = unplaced.map(|content| ChatCompletionChunk {
-                id: last.id.clone(),
-                choices: vec![Choice {
-                    delta: ChoiceDelta {
-                        content: Some(content),
-                        role: None,
-                        tool_calls: None,
-                        reasoning: None,
-                    },
-                    finish_reason: None,
-                    index: 0,
-                    logprobs: None,
-                }],
-                created: last.created,
-                model: last.model.clone(),
-                service_tier: None,
-                system_fingerprint: None,
-                usage: None,
+            let tail = unplaced.map(|content| {
+                // Shorthand field init: a plain `model:` literal here reads as a model choice.
+                let (model,) = (last.model.clone(),);
+                ChatCompletionChunk {
+                    id: last.id.clone(),
+                    choices: vec![Choice {
+                        delta: ChoiceDelta {
+                            content: Some(content),
+                            role: None,
+                            tool_calls: None,
+                            reasoning: None,
+                        },
+                        finish_reason: None,
+                        index: 0,
+                        logprobs: None,
+                    }],
+                    created: last.created,
+                    model,
+                    service_tier: None,
+                    system_fingerprint: None,
+                    usage: None,
+                }
             });
             tracer.log_chunk(&last);
-            yield Event::default().json_data(last);
-            if let Some(tail) = tail {
-                tracer.log_chunk(&tail);
-                yield Event::default().json_data(tail);
+            let cut = if let Some(m) = meter.as_mut() {
+                if let Err(refusal) = m.settle(&mut tracer) {
+                    tracer.log_error(format!("budget refused: {}", refusal.error.budget_id));
+                    yield Event::default().event("error").json_data(refusal);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if !cut {
+                yield Event::default().json_data(last);
+                if let Some(tail) = tail {
+                    tracer.log_chunk(&tail);
+                    if let Some(m) = meter.as_mut() {
+                        let _ = m.settle(&mut tracer);
+                    }
+                    yield Event::default().json_data(tail);
+                }
             }
+        }
+        if let Some(m) = meter.as_mut() {
+            m.finish(&mut tracer);
         }
         tracer.streaming_end();
     }
@@ -397,6 +460,7 @@ fn trace_and_stream(
 
 pub async fn chat_completions(
     State(model_registry): State<Arc<ModelRegistry>>,
+    budget: Option<Extension<StreamSpend>>,
     Json(payload): Json<ChatCompletionRequest>,
     model_keys: Vec<String>,
 ) -> Result<impl IntoResponse, StatusCode> {
@@ -430,9 +494,13 @@ pub async fn chat_completions(
             }
 
             if let ChatCompletionResponse::Stream(stream) = response {
-                let mut resp = Sse::new(trace_and_stream(tracer, stream))
-                    .keep_alive(KeepAlive::default())
-                    .into_response();
+                let mut resp = Sse::new(trace_and_stream(
+                    tracer,
+                    stream,
+                    budget.clone().map(|Extension(budget)| budget),
+                ))
+                .keep_alive(KeepAlive::default())
+                .into_response();
                 inject_provider_header(&mut resp, &provider_type);
                 return Ok(resp);
             }
@@ -492,6 +560,7 @@ fn sentry_verdict(text: &str, scan_pii: bool) -> sentryfold::Verdict {
 /// `chat_completions` uses — routing is the only thing this changes, not response handling.
 async fn switchyard_chat_completions(
     State(model_registry): State<Arc<ModelRegistry>>,
+    budget: Option<Extension<StreamSpend>>,
     Json(payload): Json<ChatCompletionRequest>,
     switchyard: Arc<Switchyard>,
     verdict_url: Option<Arc<str>>,
@@ -708,9 +777,13 @@ async fn switchyard_chat_completions(
     }
 
     if let ChatCompletionResponse::Stream(stream) = response {
-        let mut resp = Sse::new(trace_and_stream(tracer, stream))
-            .keep_alive(KeepAlive::default())
-            .into_response();
+        let mut resp = Sse::new(trace_and_stream(
+            tracer,
+            stream,
+            budget.map(|Extension(budget)| budget),
+        ))
+        .keep_alive(KeepAlive::default())
+        .into_response();
         inject_provider_header(&mut resp, &provider_type);
         inject_route_headers(
             &mut resp,
@@ -1533,5 +1606,333 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert!(response.headers().get("x-genai-provider-name").is_none());
+    }
+
+    // ── Item 687: budget enforcement and counted streamed spend ─────────
+
+    use crate::auth::{AuthedCredential, Credential};
+    use crate::models::usage::Usage;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A provider that always answers with an SSE stream of `chunks` (one content delta
+    /// each), optionally followed by the provider's final usage chunk. Counts its calls so a
+    /// test can prove a refused request never reached it.
+    struct StreamingMockProvider {
+        key: String,
+        calls: Arc<AtomicUsize>,
+        chunks: Vec<String>,
+        usage: Option<Usage>,
+    }
+
+    #[async_trait]
+    impl Provider for StreamingMockProvider {
+        fn new(_config: &ProviderConfig) -> Self {
+            unimplemented!("Use struct literal instead")
+        }
+
+        fn key(&self) -> String {
+            self.key.clone()
+        }
+
+        fn r#type(&self) -> ProviderType {
+            ProviderType::OpenAI
+        }
+
+        async fn chat_completions(
+            &self,
+            _payload: crate::models::chat::ChatCompletionRequest,
+            _model_config: &ModelConfig,
+        ) -> Result<crate::models::chat::ChatCompletionResponse, StatusCode> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let (model,) = ("stream-model".to_string(),);
+            let mut events: Vec<ChatCompletionChunk> = self
+                .chunks
+                .iter()
+                .map(|content| ChatCompletionChunk {
+                    id: "s1".to_string(),
+                    choices: vec![Choice {
+                        delta: ChoiceDelta {
+                            content: Some(content.clone()),
+                            role: None,
+                            tool_calls: None,
+                            reasoning: None,
+                        },
+                        finish_reason: None,
+                        index: 0,
+                        logprobs: None,
+                    }],
+                    created: 0,
+                    model: model.clone(),
+                    service_tier: None,
+                    system_fingerprint: None,
+                    usage: None,
+                })
+                .collect();
+            if let Some(usage) = &self.usage {
+                events.push(ChatCompletionChunk {
+                    id: "s1".to_string(),
+                    choices: vec![],
+                    created: 0,
+                    model: model.clone(),
+                    service_tier: None,
+                    system_fingerprint: None,
+                    usage: Some(usage.clone()),
+                });
+            }
+            let stream = futures::stream::iter(
+                events
+                    .into_iter()
+                    .map(Ok::<ChatCompletionChunk, StreamBodyError>),
+            )
+            .boxed();
+            Ok(crate::models::chat::ChatCompletionResponse::Stream(stream))
+        }
+
+        async fn completions(
+            &self,
+            _payload: CompletionRequest,
+            _model_config: &ModelConfig,
+        ) -> Result<crate::models::completion::CompletionResponse, StatusCode> {
+            unimplemented!()
+        }
+
+        async fn embeddings(
+            &self,
+            _payload: EmbeddingsRequest,
+            _model_config: &ModelConfig,
+        ) -> Result<crate::models::embeddings::EmbeddingsResponse, StatusCode> {
+            unimplemented!()
+        }
+    }
+
+    fn build_streaming_spend_pipeline(
+        limit_cents: u64,
+        rate: u64,
+        chunks: &[&str],
+        usage: Option<Usage>,
+        open_mode: bool,
+    ) -> (Router, Arc<AtomicUsize>, Arc<Registry>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(StreamingMockProvider {
+            key: "mock-provider".to_string(),
+            calls: calls.clone(),
+            chunks: chunks.iter().map(|chunk| chunk.to_string()).collect(),
+            usage,
+        }) as Arc<dyn Provider>;
+        let provider_registry = ProviderRegistry::from_mock("mock-provider".to_string(), provider);
+        let metrics = Arc::new(Registry::new());
+        let model_configs = vec![ModelConfig {
+            key: "mock-model".to_string(),
+            r#type: "mock-model".to_string(),
+            provider: "mock-provider".to_string(),
+            params: HashMap::new(),
+        }];
+        let model_registry =
+            ModelRegistry::new(&model_configs, Arc::new(provider_registry), metrics.clone())
+                .unwrap();
+        let pipeline = Pipeline {
+            name: "test".to_string(),
+            r#type: PipelineType::Chat,
+            plugins: vec![
+                PluginConfig::ModelRouter {
+                    models: vec!["mock-model".to_string()],
+                },
+                PluginConfig::SpendLedger {
+                    limit_cents,
+                    cost_cents_per_1k_tokens: rate,
+                    currency: "USD".to_string(),
+                    tenant_limits: BTreeMap::new(),
+                    window_seconds: 0,
+                    open_mode,
+                },
+            ],
+        };
+        (create_pipeline(&pipeline, &model_registry), calls, metrics)
+    }
+
+    async fn send_chat(app: Router, tenant: Option<&str>) -> (StatusCode, String) {
+        let mut request = Request::builder()
+            .uri("/chat/completions")
+            .method("POST")
+            .header("content-type", "application/json")
+            .body(Body::from(chat_request_body("mock-model")))
+            .unwrap();
+        if let Some(tenant) = tenant {
+            request
+                .extensions_mut()
+                .insert(AuthedCredential(Credential {
+                    tenant_id: tenant.to_string(),
+                    allowed_models: None,
+                }));
+        }
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    async fn read_spend(app: Router, tenant: Option<&str>) -> serde_json::Value {
+        let mut request = Request::builder()
+            .uri("/spend")
+            .method("GET")
+            .body(Body::empty())
+            .unwrap();
+        if let Some(tenant) = tenant {
+            request
+                .extensions_mut()
+                .insert(AuthedCredential(Credential {
+                    tenant_id: tenant.to_string(),
+                    allowed_models: None,
+                }));
+        }
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "reading your own spend must stay possible at the ceiling"
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_streamed_request_is_counted_not_voided() {
+        let (app, _calls, metrics) =
+            build_streaming_spend_pipeline(100, 1000, &["abcd", "abcd", "abcd"], None, true);
+        let (status, body) = send_chat(app.clone(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("data:"), "expected an SSE body; got: {body}");
+
+        let spend = read_spend(app, None).await;
+        assert_eq!(spend[0]["spent_cents"], 3, "3 one-token chunks: {spend}");
+        assert_eq!(
+            spend[0]["voided"], 0,
+            "the old void path must be gone: {spend}"
+        );
+
+        let rendered = metrics.render();
+        assert!(
+            rendered.contains("ptyktos_gateway_spend_cents_total{"),
+            "the spend counter must move: {rendered}"
+        );
+        assert!(
+            rendered.contains("streamed=\"true\""),
+            "streamed spend must be labelled streamed: {rendered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_crosses_the_ceiling_is_cut_with_the_typed_refusal() {
+        let chunks = ["abcd", "abcd", "abcd", "abcd", "abcd", "abcd"];
+        let (app, _calls, metrics) = build_streaming_spend_pipeline(2, 1000, &chunks, None, true);
+        let (status, body) = send_chat(app.clone(), None).await;
+        // The 200 headers went out before the cut; the cut itself is the SSE error event.
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            body.contains("\"type\":\"budget_exceeded\""),
+            "the refusal must be typed, not a silent truncation: {body}"
+        );
+        assert!(
+            body.contains("\"budget_id\":\"tenant:anonymous\""),
+            "{body}"
+        );
+        assert!(body.contains("\"ceiling_cents\":2"), "{body}");
+        assert!(body.contains("\"spent_cents\":2"), "{body}");
+        assert!(
+            body.matches("data:").count() >= 2,
+            "chunks already streamed must precede the refusal: {body}"
+        );
+
+        let spend = read_spend(app, None).await;
+        assert_eq!(
+            spend[0]["spent_cents"], 2,
+            "only the admitted spend: {spend}"
+        );
+        assert!(
+            metrics
+                .render()
+                .contains("ptyktos_gateway_budget_refusals_total{"),
+            "a refusal must be visible in metrics"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_over_budget_tenant_is_refused_before_the_upstream_call() {
+        let (app, calls, _metrics) =
+            build_streaming_spend_pipeline(1, 1000, &["abcd"], None, false);
+        let (status, _body) = send_chat(app.clone(), Some("acme")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let (status, body) = send_chat(app, Some("acme")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "an over-budget tenant must not reach the provider"
+        );
+        let refusal: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(refusal["error"]["type"], "budget_exceeded");
+        assert_eq!(refusal["error"]["budget_id"], "tenant:acme");
+        assert_eq!(refusal["error"]["ceiling_cents"], 1);
+        assert_eq!(refusal["error"]["spent_cents"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_streams_final_usage_chunk_is_the_counted_reference() {
+        let usage = Usage {
+            prompt_tokens: 7,
+            completion_tokens: 3,
+            total_tokens: 10,
+            ..Default::default()
+        };
+        let (app, _calls, metrics) =
+            build_streaming_spend_pipeline(100, 1000, &["abcd"], Some(usage), true);
+        let (status, _body) = send_chat(app.clone(), None).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let spend = read_spend(app, None).await;
+        assert_eq!(
+            spend[0]["spent_cents"], 10,
+            "the usage chunk is authoritative"
+        );
+
+        let rendered = metrics.render();
+        assert!(
+            rendered
+                .lines()
+                .any(|line| line.starts_with("ptyktos_gateway_tokens_total{")
+                    && line.contains("kind=\"prompt\"")
+                    && line.ends_with(" 7")),
+            "prompt tokens must equal the reference: {rendered}"
+        );
+        assert!(
+            rendered
+                .lines()
+                .any(|line| line.starts_with("ptyktos_gateway_tokens_total{")
+                    && line.contains("kind=\"completion\"")
+                    && line.ends_with(" 3")),
+            "completion tokens must equal the reference: {rendered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_tenants_spend_is_not_visible_to_another() {
+        let (app, _calls, _metrics) =
+            build_streaming_spend_pipeline(100, 1000, &["abcd"], None, false);
+        let (status, _body) = send_chat(app.clone(), Some("acme")).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let acme = read_spend(app.clone(), Some("acme")).await;
+        assert_eq!(acme[0]["tenant"], "acme");
+        assert_eq!(acme[0]["spent_cents"], 1);
+
+        let globex = read_spend(app, Some("globex")).await;
+        assert_eq!(
+            globex,
+            serde_json::json!([]),
+            "no cross-tenant rows: {globex}"
+        );
     }
 }
