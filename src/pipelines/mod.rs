@@ -10,6 +10,7 @@ mod otel;
 // fix the import paths) or delete it if it's confirmed superseded.
 // pub mod auto;
 pub mod app_metrics;
+pub mod budget;
 pub mod decision_log;
 pub mod per_tenant_quota;
 pub mod pipeline;

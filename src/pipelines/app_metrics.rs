@@ -43,6 +43,131 @@ const DECIDER_TRAINED_METRIC: &str = "ptyktos_decider_trained";
 /// Metric name for a decider arm's holdout accuracy (`0.0..=1.0`), when trained. Gauge.
 const DECIDER_HOLDOUT_ACCURACY_METRIC: &str = "ptyktos_decider_holdout_accuracy";
 
+/// Metric name for cents spent by the gateway, per tenant / lane / served model / streamed.
+/// Counter. Item 687's spend meter is what increments it.
+const SPEND_CENTS_METRIC: &str = "ptyktos_gateway_spend_cents_total";
+
+/// Metric name for tokens metered, split by `kind` (prompt / completion). Counter.
+const TOKENS_METRIC: &str = "ptyktos_gateway_tokens_total";
+
+/// Metric name for budget refusals (the typed 429 / mid-stream cut). Counter.
+const BUDGET_REFUSALS_METRIC: &str = "ptyktos_gateway_budget_refusals_total";
+
+/// Increment a labelled counter `n` times. The counter surface this crate already uses is
+/// `inc()`; a token count is small enough that the loop is cheaper than a second dependency
+/// assumption about biota's API.
+fn add_counter(registry: &Arc<Registry>, name: &str, labels: &[(&str, &str)], n: u64) {
+    // Re-fetch the counter per increment: it keeps this correct whether biota's `inc` takes
+    // `&self` or `&mut self` (a temporary is mutable either way) without assuming its API.
+    for _ in 0..n {
+        registry.counter_with(name, labels).inc();
+    }
+}
+
+/// Record metered tokens for one tenant / lane / served model. `streamed` distinguishes the
+/// SSE path from the buffered one so the two can be summed or compared in PromQL.
+pub fn record_tokens(
+    registry: &Arc<Registry>,
+    tenant: &str,
+    lane: Option<&str>,
+    served: &str,
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    streamed: bool,
+) {
+    let lane = lane.unwrap_or("");
+    let streamed = if streamed { "true" } else { "false" };
+    add_counter(
+        registry,
+        TOKENS_METRIC,
+        &[
+            ("tenant", tenant),
+            ("lane", lane),
+            ("model", served),
+            ("streamed", streamed),
+            ("kind", "prompt"),
+        ],
+        u64::from(prompt_tokens),
+    );
+    add_counter(
+        registry,
+        TOKENS_METRIC,
+        &[
+            ("tenant", tenant),
+            ("lane", lane),
+            ("model", served),
+            ("streamed", streamed),
+            ("kind", "completion"),
+        ],
+        u64::from(completion_tokens),
+    );
+}
+
+/// Record cents spent for one tenant / lane / served model.
+pub fn record_spend_cents(
+    registry: &Arc<Registry>,
+    tenant: &str,
+    lane: Option<&str>,
+    served: &str,
+    cost_cents: u64,
+    streamed: bool,
+) {
+    let streamed = if streamed { "true" } else { "false" };
+    add_counter(
+        registry,
+        SPEND_CENTS_METRIC,
+        &[
+            ("tenant", tenant),
+            ("lane", lane.unwrap_or("")),
+            ("model", served),
+            ("streamed", streamed),
+        ],
+        cost_cents,
+    );
+}
+
+/// Both halves of a completed request's spend, in one call.
+pub fn record_spend(
+    registry: &Arc<Registry>,
+    tenant: &str,
+    lane: Option<&str>,
+    served: &str,
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    cost_cents: u64,
+    streamed: bool,
+) {
+    record_tokens(
+        registry,
+        tenant,
+        lane,
+        served,
+        prompt_tokens,
+        completion_tokens,
+        streamed,
+    );
+    record_spend_cents(registry, tenant, lane, served, cost_cents, streamed);
+}
+
+/// Record one refused request (the gate's 429 or the mid-stream cut).
+pub fn record_budget_refusal(
+    registry: &Arc<Registry>,
+    tenant: &str,
+    lane: Option<&str>,
+    served: &str,
+) {
+    add_counter(
+        registry,
+        BUDGET_REFUSALS_METRIC,
+        &[
+            ("tenant", tenant),
+            ("lane", lane.unwrap_or("")),
+            ("model", served),
+        ],
+        1,
+    );
+}
+
 /// Record one successful upstream call's latency. The histogram is registered
 /// lazily on first call per provider_key so the metric shows up in `/metrics` the moment
 /// the first request lands.
@@ -170,5 +295,53 @@ mod tests {
         assert!(rendered.contains("ptyktos_decider_witnesses{provider=\"decider-b\"} 0"));
         assert!(rendered.contains("ptyktos_decider_trained{provider=\"decider-b\"} 0"));
         assert!(!rendered.contains("ptyktos_decider_holdout_accuracy"));
+    }
+
+    #[test]
+    fn spend_counters_carry_the_tenant_lane_model_and_stream_labels() {
+        let registry = Arc::new(Registry::new());
+        record_spend(&registry, "acme", Some("eu-1"), "gpt-x", 7, 3, 5, true);
+        let rendered = registry.render();
+        for expected in [
+            "ptyktos_gateway_spend_cents_total{",
+            "ptyktos_gateway_tokens_total{",
+            "tenant=\"acme\"",
+            "lane=\"eu-1\"",
+            "model=\"gpt-x\"",
+            "streamed=\"true\"",
+            "kind=\"prompt\"",
+            "kind=\"completion\"",
+        ] {
+            assert!(
+                rendered.contains(expected),
+                "missing {expected}; got:\n{rendered}"
+            );
+        }
+        // 7 prompt + 3 completion tokens, 5 cents.
+        assert!(
+            rendered.lines().any(
+                |line| line.starts_with("ptyktos_gateway_spend_cents_total{")
+                    && line.ends_with(" 5")
+            ),
+            "spend counter must sum to 5 cents; got:\n{rendered}"
+        );
+        assert!(
+            rendered
+                .lines()
+                .any(|line| line.starts_with("ptyktos_gateway_tokens_total{")
+                    && line.contains("kind=\"prompt\"")
+                    && line.ends_with(" 7")),
+            "prompt token counter must be 7; got:\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_budget_refusal_has_its_own_counter() {
+        let registry = Arc::new(Registry::new());
+        record_budget_refusal(&registry, "acme", None, "gpt-x");
+        let rendered = registry.render();
+        assert!(rendered.contains("ptyktos_gateway_budget_refusals_total{"));
+        assert!(rendered.contains("tenant=\"acme\""));
+        assert!(rendered.contains("model=\"gpt-x\""));
     }
 }

@@ -212,6 +212,18 @@ pub enum PluginConfig {
         cost_cents_per_1k_tokens: u64,
         #[serde(default = "default_cost_currency")]
         currency: String,
+        /// Per-tenant ceilings; a tenant absent here uses `limit_cents`. `limit_cents: 0` is a
+        /// fail-closed default (no request may spend), not "unlimited".
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        tenant_limits: std::collections::BTreeMap<String, u64>,
+        /// Budget window in seconds; spend resets when it rolls over. `0` (the default) never
+        /// resets.
+        #[serde(default)]
+        window_seconds: u64,
+        /// LOCAL DEVELOPMENT ONLY: admit requests that carry no tenant at all. It never
+        /// bypasses a counted tenant's ceiling; leave it off in any deployment with auth.
+        #[serde(default)]
+        open_mode: bool,
     },
 }
 
