@@ -91,16 +91,25 @@ impl SpendLedger {
         let cost = self.budget.config().cost_for_tokens(tokens);
         let result = self.budget.charge(id, cost);
         match &result {
-            Ok(()) => app_metrics::record_spend(
-                &self.metrics,
-                id.tenant(),
-                id.lane(),
-                &completion.model,
-                usage.prompt_tokens,
-                usage.completion_tokens,
-                cost,
-                false,
-            ),
+            Ok(()) => {
+                app_metrics::record_tokens(
+                    &self.metrics,
+                    id.tenant(),
+                    id.lane(),
+                    &completion.model,
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    false,
+                );
+                app_metrics::record_spend_cents(
+                    &self.metrics,
+                    id.tenant(),
+                    id.lane(),
+                    &completion.model,
+                    cost,
+                    false,
+                );
+            }
             Err(_) => app_metrics::record_budget_refusal(
                 &self.metrics,
                 id.tenant(),

@@ -126,29 +126,6 @@ pub fn record_spend_cents(
     );
 }
 
-/// Both halves of a completed request's spend, in one call.
-pub fn record_spend(
-    registry: &Arc<Registry>,
-    tenant: &str,
-    lane: Option<&str>,
-    served: &str,
-    prompt_tokens: u32,
-    completion_tokens: u32,
-    cost_cents: u64,
-    streamed: bool,
-) {
-    record_tokens(
-        registry,
-        tenant,
-        lane,
-        served,
-        prompt_tokens,
-        completion_tokens,
-        streamed,
-    );
-    record_spend_cents(registry, tenant, lane, served, cost_cents, streamed);
-}
-
 /// Record one refused request (the gate's 429 or the mid-stream cut).
 pub fn record_budget_refusal(
     registry: &Arc<Registry>,
@@ -300,7 +277,8 @@ mod tests {
     #[test]
     fn spend_counters_carry_the_tenant_lane_model_and_stream_labels() {
         let registry = Arc::new(Registry::new());
-        record_spend(&registry, "acme", Some("eu-1"), "gpt-x", 7, 3, 5, true);
+        record_tokens(&registry, "acme", Some("eu-1"), "gpt-x", 7, 3, true);
+        record_spend_cents(&registry, "acme", Some("eu-1"), "gpt-x", 5, true);
         let rendered = registry.render();
         for expected in [
             "ptyktos_gateway_spend_cents_total{",
