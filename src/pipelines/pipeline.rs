@@ -399,58 +399,55 @@ fn trace_and_stream(
                 }
             }
         }
-        if !refused {
-            if let Some(mut last) = pending {
-                let unplaced = redactor.finish_chunk(&mut last);
-                // A usage-only final chunk has no choice to carry the window's tail; emit it in a
-                // chunk of its own so the client's text is never truncated.
-                let tail = unplaced.map(|content| {
-                    // Shorthand field init: a plain `model:` literal here reads as a model choice.
-                    let (model,) = (last.model.clone(),);
-                    ChatCompletionChunk {
-                        id: last.id.clone(),
-                        choices: vec![Choice {
-                            delta: ChoiceDelta {
-                                content: Some(content),
-                                role: None,
-                                tool_calls: None,
-                                reasoning: None,
-                            },
-                            finish_reason: None,
-                            index: 0,
-                            logprobs: None,
-                        }],
-                        created: last.created,
-                        model,
-                        service_tier: None,
-                        system_fingerprint: None,
-                        usage: None,
-                    }
-                });
-                tracer.log_chunk(&last);
-                let cut = if let Some(m) = meter.as_mut() {
-                    if let Err(refusal) = m.settle(&mut tracer) {
-                        tracer.log_error(format!(
-                            "budget refused: {}",
-                            refusal.error.budget_id
-                        ));
-                        yield Event::default().event("error").json_data(refusal);
-                        true
-                    } else {
-                        false
-                    }
+        if !refused
+            && let Some(mut last) = pending
+        {
+            let unplaced = redactor.finish_chunk(&mut last);
+            // A usage-only final chunk has no choice to carry the window's tail; emit it in a
+            // chunk of its own so the client's text is never truncated.
+            let tail = unplaced.map(|content| {
+                // Shorthand field init: a plain `model:` literal here reads as a model choice.
+                let (model,) = (last.model.clone(),);
+                ChatCompletionChunk {
+                    id: last.id.clone(),
+                    choices: vec![Choice {
+                        delta: ChoiceDelta {
+                            content: Some(content),
+                            role: None,
+                            tool_calls: None,
+                            reasoning: None,
+                        },
+                        finish_reason: None,
+                        index: 0,
+                        logprobs: None,
+                    }],
+                    created: last.created,
+                    model,
+                    service_tier: None,
+                    system_fingerprint: None,
+                    usage: None,
+                }
+            });
+            tracer.log_chunk(&last);
+            let cut = if let Some(m) = meter.as_mut() {
+                if let Err(refusal) = m.settle(&mut tracer) {
+                    tracer.log_error(format!("budget refused: {}", refusal.error.budget_id));
+                    yield Event::default().event("error").json_data(refusal);
+                    true
                 } else {
                     false
-                };
-                if !cut {
-                    yield Event::default().json_data(last);
-                    if let Some(tail) = tail {
-                        tracer.log_chunk(&tail);
-                        if let Some(m) = meter.as_mut() {
-                            let _ = m.settle(&mut tracer);
-                        }
-                        yield Event::default().json_data(tail);
+                }
+            } else {
+                false
+            };
+            if !cut {
+                yield Event::default().json_data(last);
+                if let Some(tail) = tail {
+                    tracer.log_chunk(&tail);
+                    if let Some(m) = meter.as_mut() {
+                        let _ = m.settle(&mut tracer);
                     }
+                    yield Event::default().json_data(tail);
                 }
             }
         }
@@ -1686,7 +1683,7 @@ mod tests {
             let stream = futures::stream::iter(
                 events
                     .into_iter()
-                    .map(|chunk| Ok::<ChatCompletionChunk, StreamBodyError>(chunk)),
+                    .map(Ok::<ChatCompletionChunk, StreamBodyError>),
             )
             .boxed();
             Ok(crate::models::chat::ChatCompletionResponse::Stream(stream))

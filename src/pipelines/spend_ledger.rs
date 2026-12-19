@@ -174,7 +174,7 @@ impl StreamMeter {
             if chars > 0 {
                 self.completion_tokens = self
                     .completion_tokens
-                    .saturating_add(((chars + 3) / 4).max(1) as u32);
+                    .saturating_add(chars.div_ceil(4).max(1) as u32);
             }
         }
     }
