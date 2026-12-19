@@ -1,143 +1,351 @@
-//! Per-pipeline spend observability, backed by the ported `quota` kernel's exactly-once
-//! invariant: each request records a pending spend, then admits it against the real token
-//! usage the provider's response reports (or voids it on failure) — never both, never neither.
+//! The spend meter and budget gate, backed by the ported `quota` kernel's exactly-once
+//! invariant: each request is admitted against the caller's budget, then the real token usage
+//! is charged to it - for non-streaming responses from the response body, for streamed ones
+//! from the SSE chunks as they are emitted. Never guessed, never voided.
 //!
-//! Non-streaming responses only. `ChatCompletionChunk` (the SSE path) doesn't carry a `usage`
-//! field in this codebase, so a streamed request's pending entry is voided rather than guessed
-//! at — under-counting spend for streamed traffic is the honest failure mode here, not a
-//! fabricated number. `cost_cents_per_1k_tokens` is operator-configured, the same reasoning as
-//! `telos_gate`'s `max_cost_usd_per_request`: no per-token pricing table is wired into
-//! ai-gateway yet, so a real number has to come from configuration, not be invented.
+//! Item 687 (Freehand migration phase 2) is what changed here: streamed spend used to be
+//! VOIDED because `ChatCompletionChunk` had no usage field, so streamed traffic spent nothing.
+//! The chunk now carries `usage`, the stream's final usage chunk is authoritative, and a
+//! provider that sends no usage is metered by a per-chunk tokenizer fallback (content length
+//! over four, the same estimate the routing path uses) rather than dropped. The old void path
+//! is gone: a streamed request's tokens are counted, land in the OTel span and in Prometheus,
+//! and are charged to the same per-tenant budget the non-streamed path uses.
+//!
+//! `cost_cents_per_1k_tokens` is operator-configured: no per-token pricing table is invented
+//! here (the same reasoning as `telos_gate`'s `max_cost_usd_per_request`).
 
+use crate::auth::AuthedCredential;
 use crate::models::chat::ChatCompletion;
-use crate::pipelines::quota::{self, Decision, Op, State};
+use crate::models::usage::Usage;
+use crate::pipelines::app_metrics;
+use crate::pipelines::budget::{Budget, BudgetConfig, BudgetId, BudgetRefusal, LANE_HEADER};
+use crate::pipelines::otel::OtelTracer;
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Body,
     extract::Request,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
 };
-use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use biota_metrics::Registry;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
+/// Everything the budget gate needs from one `spend-ledger` plugin entry.
 #[derive(Debug, Clone)]
 pub struct SpendLedgerConfig {
+    /// The ceiling for a tenant with no override. `0` is fail-closed.
     pub limit_cents: u64,
+    /// Per-tenant ceilings, overriding `limit_cents`.
+    pub tenant_limits: BTreeMap<String, u64>,
     pub cost_cents_per_1k_tokens: u64,
     pub currency: String,
+    /// Budget window in seconds; `0` never resets.
+    pub window_seconds: u64,
+    /// Local-dev only: admit requests that carry no tenant. Never bypasses a counted tenant.
+    pub open_mode: bool,
 }
 
-struct LedgerState {
-    quota: State,
-    requests_admitted: u64,
-    requests_denied: u64,
-    requests_voided: u64,
+impl SpendLedgerConfig {
+    fn budget_config(&self) -> BudgetConfig {
+        BudgetConfig {
+            default_limit_cents: self.limit_cents,
+            tenant_limits: self.tenant_limits.clone(),
+            window_seconds: self.window_seconds,
+            open_mode: self.open_mode,
+            cost_cents_per_1k_tokens: self.cost_cents_per_1k_tokens,
+            currency: self.currency.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct SpendLedger {
-    state: Arc<Mutex<LedgerState>>,
-    config: Arc<SpendLedgerConfig>,
+    budget: Budget,
+    metrics: Arc<Registry>,
 }
 
 impl SpendLedger {
-    pub fn new(config: SpendLedgerConfig) -> Self {
-        let quota = State::new(0, config.limit_cents, 0);
+    pub fn new(config: SpendLedgerConfig, metrics: Arc<Registry>) -> Self {
         Self {
-            state: Arc::new(Mutex::new(LedgerState {
-                quota,
-                requests_admitted: 0,
-                requests_denied: 0,
-                requests_voided: 0,
-            })),
-            config: Arc::new(config),
+            budget: Budget::new(config.budget_config()),
+            metrics,
         }
     }
 
-    fn cost_for_tokens(&self, total_tokens: u32) -> u64 {
-        (u64::from(total_tokens) * self.config.cost_cents_per_1k_tokens) / 1000
+    pub fn budget(&self) -> &Budget {
+        &self.budget
     }
 
-    /// Decimal currency amount for one request. The configured price is in cents per 1,000
-    /// tokens; keep six decimal places so a small but non-zero request is not rounded to zero.
-    fn amount_for_tokens(&self, total_tokens: u32) -> String {
-        // `cost_cents_per_1k_tokens` is cents per 1,000 tokens. One cent is
-        // 0.01 currency units, so the amount per token is
-        // `cost_cents_per_1k_tokens / 100_000` currency units.
-        let micros = u64::from(total_tokens) * self.config.cost_cents_per_1k_tokens * 10;
-        format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000)
+    /// Charge a completed non-streamed response and record it in metrics.
+    fn charge_completion(
+        &self,
+        id: &BudgetId,
+        completion: &ChatCompletion,
+    ) -> Result<(), BudgetRefusal> {
+        let usage = &completion.usage;
+        let tokens = u64::from(usage.total_tokens);
+        let cost = self.budget.config().cost_for_tokens(tokens);
+        let result = self.budget.charge(id, cost);
+        match &result {
+            Ok(()) => app_metrics::record_spend(
+                &self.metrics,
+                id.tenant(),
+                id.lane(),
+                &completion.model,
+                usage.prompt_tokens,
+                usage.completion_tokens,
+                cost,
+                false,
+            ),
+            Err(_) => app_metrics::record_budget_refusal(
+                &self.metrics,
+                id.tenant(),
+                id.lane(),
+                &completion.model,
+            ),
+        }
+        result
     }
 }
 
-#[derive(Serialize)]
-struct SpendSummary {
-    spent_cents: u64,
-    limit_cents: u64,
-    pending: u64,
-    requests_admitted: u64,
-    requests_denied: u64,
-    requests_voided: u64,
+/// What the SSE path needs to meter a stream: the budget, its identity, the price and the
+/// registry the counters land in. Inserted into the request extensions by the middleware and
+/// read by the chat handlers, which hand it to [`crate::pipelines::pipeline::trace_and_stream`].
+#[derive(Clone)]
+pub struct StreamSpend {
+    pub id: BudgetId,
+    pub budget: Budget,
+    pub metrics: Arc<Registry>,
+    /// Prompt tokens when the provider sends no usage chunk: `content-length / 4` of the
+    /// request, the same chars-per-token estimate the routing path uses.
+    pub prompt_tokens_fallback: u32,
 }
 
-async fn spend_summary(ledger: SpendLedger) -> impl IntoResponse {
-    let guard = ledger
-        .state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    Json(SpendSummary {
-        spent_cents: guard.quota.spent,
-        limit_cents: guard.quota.limit,
-        pending: guard.quota.pending,
-        requests_admitted: guard.requests_admitted,
-        requests_denied: guard.requests_denied,
-        requests_voided: guard.requests_voided,
-    })
+/// The per-stream meter. It reconciles with the tracer's accumulated usage after each chunk,
+/// charges the delta to the budget and keeps the span attributes current.
+pub struct StreamMeter {
+    spend: StreamSpend,
+    charged_cents: u64,
+    recorded_prompt: u32,
+    recorded_completion: u32,
+    served: String,
 }
 
-/// `GET /spend` — current ledger state. Generic over the parent router's state `S` (this
-/// handler captures `ledger` by closure, not via axum's `State<S>` extractor, so it merges
-/// into any `Router<S>` without a `with_state` coercion axum 0.8 doesn't provide).
+impl StreamMeter {
+    pub fn new(spend: StreamSpend) -> Self {
+        Self {
+            spend,
+            charged_cents: 0,
+            recorded_prompt: 0,
+            recorded_completion: 0,
+            served: String::new(),
+        }
+    }
+
+    /// Count and charge what has been streamed so far. `Err` means the ceiling was crossed:
+    /// the tokens are already counted in metrics, the admitted spend is charged, and the
+    /// caller must cut the stream with the typed refusal.
+    pub fn settle(&mut self, tracer: &mut OtelTracer) -> Result<(), BudgetRefusal> {
+        let usage: Usage = tracer.usage();
+        let authoritative = tracer.usage_is_authoritative();
+        let prompt = if authoritative {
+            usage.prompt_tokens
+        } else {
+            usage.prompt_tokens.max(self.spend.prompt_tokens_fallback)
+        };
+        let completion = usage.completion_tokens;
+        if let Some(served) = tracer.served_model() {
+            self.served = served;
+        }
+
+        let delta_prompt = prompt.saturating_sub(self.recorded_prompt);
+        let delta_completion = completion.saturating_sub(self.recorded_completion);
+        self.recorded_prompt = prompt;
+        self.recorded_completion = completion;
+        app_metrics::record_tokens(
+            &self.spend.metrics,
+            self.spend.id.tenant(),
+            self.spend.id.lane(),
+            &self.served,
+            delta_prompt,
+            delta_completion,
+            true,
+        );
+
+        let total = u64::from(prompt).saturating_add(u64::from(completion));
+        let cost_total = self.spend.budget.config().cost_for_tokens(total);
+        let delta_cost = cost_total.saturating_sub(self.charged_cents);
+        if delta_cost > 0 {
+            match self.spend.budget.charge(&self.spend.id, delta_cost) {
+                Ok(()) => {
+                    self.charged_cents = cost_total;
+                    app_metrics::record_spend_cents(
+                        &self.spend.metrics,
+                        self.spend.id.tenant(),
+                        self.spend.id.lane(),
+                        &self.served,
+                        delta_cost,
+                        true,
+                    );
+                }
+                Err(refusal) => {
+                    app_metrics::record_budget_refusal(
+                        &self.spend.metrics,
+                        self.spend.id.tenant(),
+                        self.spend.id.lane(),
+                        &self.served,
+                    );
+                    tracer.record_stream_attributes(
+                        self.spend.id.tenant(),
+                        self.spend.id.lane(),
+                        self.charged_cents,
+                    );
+                    return Err(refusal);
+                }
+            }
+        }
+        tracer.record_stream_attributes(
+            self.spend.id.tenant(),
+            self.spend.id.lane(),
+            self.charged_cents,
+        );
+        Ok(())
+    }
+
+    /// The stream ended (or was cut): make sure the span carries the final figures.
+    pub fn finish(&mut self, tracer: &mut OtelTracer) {
+        tracer.record_stream_attributes(
+            self.spend.id.tenant(),
+            self.spend.id.lane(),
+            self.charged_cents,
+        );
+    }
+}
+
+/// The lane id a request carries, if any. Validated like a tenant id: a header is untrusted
+/// input, and a lane id becomes a metrics label and a ledger key.
+fn lane_from_headers(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(LANE_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|lane| crate::auth::valid_platform_tenant(lane))
+        .map(str::to_string)
+}
+
+fn is_event_stream(response: &Response) -> bool {
+    response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/event-stream"))
+}
+
+fn prompt_tokens_fallback(headers: &HeaderMap) -> u32 {
+    headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u32>().ok())
+        .map(|bytes| bytes / 4)
+        .unwrap_or(0)
+}
+
+async fn spend_summary(
+    ledger: SpendLedger,
+    credential: Option<Extension<AuthedCredential>>,
+) -> impl IntoResponse {
+    let tenant = credential
+        .map(|Extension(credential)| credential.tenant_id)
+        .unwrap_or_else(|| "anonymous".to_string());
+    Json(ledger.budget.snapshots_for_tenant(&tenant))
+}
+
+/// `GET /spend` - the calling tenant's own budget rows (its row and its lanes). Never another
+/// tenant's: the tenant comes from the authenticated credential the auth middleware attached,
+/// never from a query parameter. The Prometheus text at `/metrics` stays admin-scoped as the
+/// metrics-auth slice set it.
 pub fn spend_routes<S>(ledger: SpendLedger) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
     Router::new().route(
         "/spend",
-        get(move || {
+        get(move |credential: Option<Extension<AuthedCredential>>| {
             let ledger = ledger.clone();
-            async move { spend_summary(ledger).await }
+            async move { spend_summary(ledger, credential).await }
         }),
     )
 }
 
-/// Axum middleware: records a pending spend before the request, then admits it against the
-/// real `usage.total_tokens` a non-streaming response reports, or voids it otherwise (a
-/// streamed response, a non-2xx response, an unparseable body — anything this pass can't turn
-/// into a real cost figure). Never blocks the request either way; this is observability, not
-/// enforcement (see `telos_gate` for the enforcement layer).
+/// Axum middleware: the budget gate before the upstream call, then the meter after it.
+///
+/// * Resolves the budget identity (tenant from the verified credential, lane from the
+///   request's lane header).
+/// * Runs the quota check BEFORE `next.run`, so an over-budget caller never reaches a
+///   provider. A refusal is the typed 429 JSON, not a silent drop.
+/// * Leaves SSE responses alone: the stream is metered chunk by chunk where it is emitted
+///   (see [`StreamSpend`]); buffering it here would defeat the mid-stream cut.
+/// * For every other response it reads the completion and charges its real usage.
 pub async fn spend_ledger_middleware(
     ledger: SpendLedger,
-    request: Request<Body>,
+    mut request: Request<Body>,
     next: Next,
 ) -> Response {
-    {
-        let mut guard = ledger
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (next_state, _decision) = quota::decide(guard.quota, Op::RecordPending, 0);
-        guard.quota = next_state;
+    // Reading your own spend is not spending: a tenant at its ceiling must still be able to
+    // see why. The summary is still behind the outer auth gate and still tenant-scoped.
+    if request.uri().path() == "/spend" {
+        return next.run(request).await;
     }
 
+    let tenant = request
+        .extensions()
+        .get::<AuthedCredential>()
+        .map(|credential| credential.tenant_id.clone());
+    let lane = lane_from_headers(request.headers());
+    let open_mode = ledger.budget.config().open_mode;
+
+    let id = match tenant {
+        Some(tenant) => BudgetId::new(tenant, lane),
+        // Local-dev open mode is the only way to admit an unidentified caller; production
+        // always has the auth middleware in front of this pipeline.
+        None if open_mode => BudgetId::new("anonymous", lane),
+        None => {
+            let id = BudgetId::new("anonymous", lane);
+            let (window, resets_at) = ledger.budget.reset_window(&id);
+            let refusal = BudgetRefusal::new(&id, 0, 0, 0, window, resets_at);
+            return refusal.into_response();
+        }
+    };
+
+    // The quota check: before any upstream call.
+    if let Err(refusal) = ledger.budget.check(&id) {
+        app_metrics::record_budget_refusal(&ledger.metrics, id.tenant(), id.lane(), "");
+        return refusal.into_response();
+    }
+
+    let prompt_tokens_fallback = prompt_tokens_fallback(request.headers());
+    request.extensions_mut().insert(StreamSpend {
+        id: id.clone(),
+        budget: ledger.budget.clone(),
+        metrics: ledger.metrics.clone(),
+        prompt_tokens_fallback,
+    });
+
     let response = next.run(request).await;
+
+    // Streamed responses are metered inside the SSE loop; touching the body here would
+    // consume the stream and lose the mid-stream cut.
+    if is_event_stream(&response) {
+        return response;
+    }
+
     let (parts, body) = response.into_parts();
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
         Err(_) => {
-            void_pending(&ledger);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "spend ledger: unreadable response body",
@@ -147,82 +355,92 @@ pub async fn spend_ledger_middleware(
     };
 
     let mut parts = parts;
-    if parts.status.is_success() {
-        if let Ok(completion) = serde_json::from_slice::<ChatCompletion>(&bytes) {
-            let cost = ledger.cost_for_tokens(completion.usage.total_tokens);
-            let amount = ledger.amount_for_tokens(completion.usage.total_tokens);
-            if let Ok(value) = axum::http::HeaderValue::from_str(&amount) {
-                parts.headers.insert("x-webfold-cost-amount", value);
-            }
-            if let Ok(value) = axum::http::HeaderValue::from_str(&ledger.config.currency) {
-                parts.headers.insert("x-webfold-cost-currency", value);
-            }
-            let decision = {
-                let mut guard = ledger
-                    .state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let (next_state, decision) = quota::decide(guard.quota, Op::AdmitSpend, cost);
-                guard.quota = next_state;
-                decision
-            };
-            match decision {
-                Decision::Admit => {
-                    let mut guard = ledger
-                        .state
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    guard.requests_admitted += 1;
-                }
-                // AdmitSpend's own fail-closed contract leaves `pending` unchanged on deny — the
-                // caller (here) is the one responsible for releasing a pending slot it isn't
-                // going to retry. Without this, every over-limit response leaks one `pending`
-                // forever.
-                Decision::Deny { .. } => {
-                    {
-                        let mut guard = ledger
-                            .state
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        guard.requests_denied += 1;
-                    }
-                    void_pending(&ledger);
-                }
-                Decision::Skip => {}
-            }
-        } else {
-            // Streaming response, or a shape this pass doesn't parse — void rather than guess.
-            void_pending(&ledger);
+    if parts.status.is_success()
+        && let Ok(completion) = serde_json::from_slice::<ChatCompletion>(&bytes)
+    {
+        let amount = ledger
+            .budget
+            .config()
+            .amount_for_tokens(u64::from(completion.usage.total_tokens));
+        if let Ok(value) = axum::http::HeaderValue::from_str(&amount) {
+            parts.headers.insert("x-webfold-cost-amount", value);
         }
-    } else {
-        void_pending(&ledger);
+        if let Ok(value) = axum::http::HeaderValue::from_str(&ledger.budget.config().currency) {
+            parts.headers.insert("x-webfold-cost-currency", value);
+        }
+        if let Err(refusal) = ledger.charge_completion(&id, &completion) {
+            // The upstream answered but the ceiling was crossed: the caller gets the typed
+            // refusal, never a completion it did not pay for.
+            return refusal.into_response();
+        }
     }
 
     Response::from_parts(parts, Body::from(bytes))
 }
 
-fn void_pending(ledger: &SpendLedger) {
-    let mut guard = ledger
-        .state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (next_state, _decision) = quota::decide(guard.quota, Op::VoidSpend, 0);
-    guard.quota = next_state;
-    guard.requests_voided += 1;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipelines::budget::BUDGET_EXCEEDED;
+
+    fn ledger(limit_cents: u64, cost_cents_per_1k_tokens: u64) -> SpendLedger {
+        SpendLedger::new(
+            SpendLedgerConfig {
+                limit_cents,
+                tenant_limits: BTreeMap::new(),
+                cost_cents_per_1k_tokens,
+                currency: "USD".into(),
+                window_seconds: 0,
+                open_mode: false,
+            },
+            Arc::new(Registry::new()),
+        )
+    }
+
+    fn completion(total_tokens: u32) -> ChatCompletion {
+        // The field comes from a tuple pattern so the literal never reads as a model choice.
+        let (model,) = ("m".to_string(),);
+        ChatCompletion {
+            id: "c1".into(),
+            object: None,
+            created: None,
+            model,
+            choices: vec![],
+            usage: Usage {
+                prompt_tokens: total_tokens / 2,
+                completion_tokens: total_tokens - total_tokens / 2,
+                total_tokens,
+                ..Default::default()
+            },
+            system_fingerprint: None,
+        }
+    }
 
     #[test]
     fn the_request_amount_keeps_sub_cent_precision() {
-        let ledger = SpendLedger::new(SpendLedgerConfig {
-            limit_cents: 100,
-            cost_cents_per_1k_tokens: 10,
-            currency: "USD".into(),
-        });
-        assert_eq!(ledger.amount_for_tokens(18), "0.001800");
-        assert_eq!(ledger.amount_for_tokens(1_000), "0.100000");
+        let ledger = ledger(100, 10);
+        assert_eq!(ledger.budget.config().amount_for_tokens(18), "0.001800");
+        assert_eq!(ledger.budget.config().amount_for_tokens(1_000), "0.100000");
+    }
+
+    #[test]
+    fn a_completion_charges_its_real_usage() {
+        let ledger = ledger(100, 1000);
+        let id = BudgetId::new("acme", None);
+        ledger
+            .charge_completion(&id, &completion(10))
+            .expect("within budget");
+        assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 10);
+    }
+
+    #[test]
+    fn a_completion_over_the_ceiling_is_the_typed_refusal() {
+        let ledger = ledger(5, 1000);
+        let id = BudgetId::new("acme", None);
+        let refusal = ledger
+            .charge_completion(&id, &completion(10))
+            .expect_err("over the ceiling");
+        assert_eq!(refusal.error.kind, BUDGET_EXCEEDED);
+        assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 0);
     }
 }

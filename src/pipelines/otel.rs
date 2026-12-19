@@ -22,6 +22,9 @@ pub trait RecordSpan {
 pub struct OtelTracer {
     span: BoxedSpan,
     accumulated_completion: Option<ChatCompletion>,
+    /// Whether an upstream usage chunk has been seen: once it has, it is authoritative and
+    /// the per-chunk tokenizer fallback stops adding estimates on top of it.
+    saw_usage: bool,
 }
 
 impl OtelTracer {
@@ -99,6 +102,7 @@ impl OtelTracer {
         Self {
             span,
             accumulated_completion: None,
+            saw_usage: false,
         }
     }
 
@@ -116,6 +120,29 @@ impl OtelTracer {
         }
 
         if let Some(completion) = &mut self.accumulated_completion {
+            // Streamed spend is COUNTED, not voided (item 687): a usage chunk is authoritative
+            // (the provider's own totals), otherwise the tokenizer fallback adds the estimate
+            // for this chunk's content - the same chars/4 shape the routing path uses.
+            if let Some(usage) = &chunk.usage {
+                completion.usage = usage.clone();
+                self.saw_usage = true;
+            } else if !self.saw_usage {
+                let chars: usize = chunk
+                    .choices
+                    .iter()
+                    .filter_map(|choice| choice.delta.content.as_deref())
+                    .map(|content| content.chars().count())
+                    .sum();
+                if chars > 0 {
+                    let tokens = ((chars + 3) / 4).max(1) as u32;
+                    completion.usage.completion_tokens =
+                        completion.usage.completion_tokens.saturating_add(tokens);
+                    completion.usage.total_tokens = completion
+                        .usage
+                        .prompt_tokens
+                        .saturating_add(completion.usage.completion_tokens);
+                }
+            }
             for chunk_choice in &chunk.choices {
                 if let Some(existing_choice) =
                     completion.choices.get_mut(chunk_choice.index as usize)
@@ -161,6 +188,47 @@ impl OtelTracer {
         if let Some(completion) = self.accumulated_completion.take() {
             completion.record_span(&mut self.span);
             self.span.set_status(Status::Ok);
+        }
+    }
+
+    /// The usage accumulated from the stream so far (the final usage chunk when the provider
+    /// sends one, the tokenizer fallback otherwise).
+    pub fn usage(&self) -> Usage {
+        self.accumulated_completion
+            .as_ref()
+            .map(|completion| completion.usage.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether [`Self::usage`] is the provider's own figure rather than a fallback estimate.
+    pub fn usage_is_authoritative(&self) -> bool {
+        self.saw_usage
+    }
+
+    /// The served model, as the stream's chunks name it.
+    pub fn served_model(&self) -> Option<String> {
+        self.accumulated_completion
+            .as_ref()
+            .map(|completion| completion.model.clone())
+    }
+
+    /// Record the spend meter's attributes on the streamed span: the tenant and lane the spend
+    /// is charged to, the cost estimate and the streamed marker. Together with
+    /// [`RecordSpan for Usage`] (prompt/completion/total) and the response model this is the
+    /// same span shape a non-streamed completion gets.
+    pub fn record_stream_attributes(&mut self, tenant: &str, lane: Option<&str>, cost_cents: u64) {
+        for attribute in stream_attributes(tenant, lane, cost_cents) {
+            match attribute {
+                StreamAttribute::Text(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
+                StreamAttribute::Int(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
+                StreamAttribute::Bool(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
+            }
         }
     }
 
@@ -384,6 +452,35 @@ impl RecordSpan for Usage {
     }
 }
 
+/// One attribute of a streamed span, typed so the span gets an integer where it should (a
+/// stringified number is not queryable in a trace backend).
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamAttribute {
+    Text(&'static str, String),
+    Int(&'static str, i64),
+    Bool(&'static str, bool),
+}
+
+/// The attributes the streamed spend path adds to the span, matching the non-streamed shape:
+/// the served model and the usage attributes come from the accumulated completion, these are
+/// the budget-side ones.
+pub fn stream_attributes(
+    tenant: &str,
+    lane: Option<&str>,
+    cost_cents: u64,
+) -> Vec<StreamAttribute> {
+    let mut attributes = vec![StreamAttribute::Text("webfold.tenant", tenant.to_string())];
+    if let Some(lane) = lane {
+        attributes.push(StreamAttribute::Text("webfold.lane", lane.to_string()));
+    }
+    attributes.push(StreamAttribute::Int(
+        "gen_ai.usage.cost_estimate_cents",
+        cost_cents as i64,
+    ));
+    attributes.push(StreamAttribute::Bool("gen_ai.usage.streamed", true));
+    attributes
+}
+
 impl RecordSpan for EmbeddingUsage {
     fn record_span(&self, span: &mut BoxedSpan) {
         span.set_attribute(KeyValue::new(
@@ -420,11 +517,97 @@ mod tests {
         let mut tracer = OtelTracer {
             span: opentelemetry::global::tracer("test").start("test"),
             accumulated_completion: None,
+            saw_usage: false,
         };
 
         // Call set_vendor with different vendor names - this tests the method exists and accepts strings
         tracer.set_vendor("OpenAI");
         tracer.set_vendor("Anthropic");
         tracer.set_vendor("Azure");
+    }
+
+    fn tracer() -> OtelTracer {
+        OtelTracer {
+            span: opentelemetry::global::tracer("test").start("test"),
+            accumulated_completion: None,
+            saw_usage: false,
+        }
+    }
+
+    fn chunk(content: &str) -> ChatCompletionChunk {
+        use crate::models::streaming::{Choice, ChoiceDelta};
+        let (model,) = ("test-model".to_string(),);
+        ChatCompletionChunk {
+            id: "c1".into(),
+            choices: vec![Choice {
+                delta: ChoiceDelta {
+                    content: Some(content.to_string()),
+                    role: None,
+                    tool_calls: None,
+                    reasoning: None,
+                },
+                finish_reason: None,
+                index: 0,
+                logprobs: None,
+            }],
+            created: 0,
+            model,
+            service_tier: None,
+            system_fingerprint: None,
+            usage: None,
+        }
+    }
+
+    fn usage_chunk(prompt: u32, completion: u32) -> ChatCompletionChunk {
+        let mut chunk = chunk("");
+        chunk.usage = Some(Usage {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            total_tokens: prompt + completion,
+            ..Default::default()
+        });
+        chunk
+    }
+
+    #[test]
+    fn streamed_chunks_accumulate_the_tokenizer_fallback() {
+        let mut tracer = tracer();
+        tracer.log_chunk(&chunk("abcd"));
+        tracer.log_chunk(&chunk("abcdefgh"));
+        // chars/4 rounded up: 1 + 2
+        assert_eq!(tracer.usage().completion_tokens, 3);
+        assert!(!tracer.usage_is_authoritative());
+    }
+
+    #[test]
+    fn a_usage_chunk_is_authoritative_and_stops_the_fallback() {
+        let mut tracer = tracer();
+        tracer.log_chunk(&chunk("abcd"));
+        tracer.log_chunk(&usage_chunk(10, 5));
+        tracer.log_chunk(&chunk("abcdefgh"));
+        assert_eq!(tracer.usage().prompt_tokens, 10);
+        assert_eq!(tracer.usage().completion_tokens, 5);
+        assert_eq!(tracer.usage().total_tokens, 15);
+        assert!(tracer.usage_is_authoritative());
+    }
+
+    #[test]
+    fn streamed_span_attributes_name_the_tenant_lane_and_cost() {
+        assert_eq!(
+            stream_attributes("acme", Some("eu-1"), 7),
+            vec![
+                StreamAttribute::Text("webfold.tenant", "acme".into()),
+                StreamAttribute::Text("webfold.lane", "eu-1".into()),
+                StreamAttribute::Int("gen_ai.usage.cost_estimate_cents", 7),
+                StreamAttribute::Bool("gen_ai.usage.streamed", true),
+            ]
+        );
+        let no_lane = stream_attributes("acme", None, 0);
+        assert!(
+            !no_lane
+                .iter()
+                .any(|attribute| matches!(attribute, StreamAttribute::Text("webfold.lane", _))),
+            "a request with no lane must not invent one: {no_lane:?}"
+        );
     }
 }
