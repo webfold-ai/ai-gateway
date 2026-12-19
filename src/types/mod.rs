@@ -214,7 +214,7 @@ pub enum PluginConfig {
         currency: String,
         /// Per-tenant ceilings; a tenant absent here uses `limit_cents`. `limit_cents: 0` is a
         /// fail-closed default (no request may spend), not "unlimited".
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         tenant_limits: std::collections::BTreeMap<String, u64>,
         /// Budget window in seconds; spend resets when it rolls over. `0` (the default) never
         /// resets.
