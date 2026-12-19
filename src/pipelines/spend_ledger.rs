@@ -258,7 +258,7 @@ async fn spend_summary(
     credential: Option<Extension<AuthedCredential>>,
 ) -> impl IntoResponse {
     let tenant = credential
-        .map(|Extension(credential)| credential.tenant_id)
+        .map(|Extension(credential)| credential.0.tenant_id)
         .unwrap_or_else(|| "anonymous".to_string());
     Json(ledger.budget.snapshots_for_tenant(&tenant))
 }
@@ -303,7 +303,7 @@ pub async fn spend_ledger_middleware(
     let tenant = request
         .extensions()
         .get::<AuthedCredential>()
-        .map(|credential| credential.tenant_id.clone());
+        .map(|credential| credential.0.tenant_id.clone());
     let lane = lane_from_headers(request.headers());
     let open_mode = ledger.budget.config().open_mode;
 
