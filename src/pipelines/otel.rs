@@ -186,6 +186,9 @@ impl OtelTracer {
                 StreamAttribute::Int(key, value) => {
                     self.span.set_attribute(KeyValue::new(key, value))
                 }
+                StreamAttribute::Double(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
                 StreamAttribute::Bool(key, value) => {
                     self.span.set_attribute(KeyValue::new(key, value))
                 }
@@ -419,12 +422,23 @@ impl RecordSpan for Usage {
 pub enum StreamAttribute {
     Text(&'static str, String),
     Int(&'static str, i64),
+    Double(&'static str, f64),
     Bool(&'static str, bool),
+}
+
+/// The spend meter counts whole cents; the trace ledger reads USD. One conversion, here,
+/// from the same number the span records as cents: `usd = cents / 100`, exact for every
+/// cents value below 2^53, and documented to 8 decimal places (0.00000001 USD) so a reader
+/// does not infer more precision than the meter has.
+pub fn cents_to_usd(cost_cents: u64) -> f64 {
+    cost_cents as f64 / 100.0
 }
 
 /// The attributes the streamed spend path adds to the span, matching the non-streamed shape:
 /// the served model and the usage attributes come from the accumulated completion, these are
-/// the budget-side ones.
+/// the budget-side ones. The cost is carried twice, from one number: the meter's integer
+/// `cost_estimate_cents` and the `cost_usd` the trace ledger normaliser reads. The ledger is a
+/// reader of what was emitted, so the conversion lives here and nowhere else.
 pub fn stream_attributes(
     tenant: &str,
     lane: Option<&str>,
@@ -437,6 +451,10 @@ pub fn stream_attributes(
     attributes.push(StreamAttribute::Int(
         "gen_ai.usage.cost_estimate_cents",
         cost_cents as i64,
+    ));
+    attributes.push(StreamAttribute::Double(
+        "gen_ai.usage.cost_usd",
+        cents_to_usd(cost_cents),
     ));
     attributes.push(StreamAttribute::Bool("gen_ai.usage.streamed", true));
     attributes
@@ -533,6 +551,7 @@ mod tests {
                 StreamAttribute::Text("webfold.tenant", "acme".into()),
                 StreamAttribute::Text("webfold.lane", "eu-1".into()),
                 StreamAttribute::Int("gen_ai.usage.cost_estimate_cents", 7),
+                StreamAttribute::Double("gen_ai.usage.cost_usd", 0.07),
                 StreamAttribute::Bool("gen_ai.usage.streamed", true),
             ]
         );
@@ -543,5 +562,34 @@ mod tests {
                 .any(|attribute| matches!(attribute, StreamAttribute::Text("webfold.lane", _))),
             "a request with no lane must not invent one: {no_lane:?}"
         );
+    }
+
+    /// The ledger normaliser reads `gen_ai.usage.cost_usd`; the meter writes cents. The span
+    /// must carry both, and the USD value must be the cents value converted once - never an
+    /// independent number that could disagree with the meter.
+    #[test]
+    fn streamed_span_carries_cost_usd_derived_from_the_same_cents() {
+        for cents in [0u64, 1, 7, 100, 12_345] {
+            let attributes = stream_attributes("acme", None, cents);
+            let recorded_cents = attributes.iter().find_map(|attribute| match attribute {
+                StreamAttribute::Int("gen_ai.usage.cost_estimate_cents", value) => Some(*value),
+                _ => None,
+            });
+            let recorded_usd = attributes.iter().find_map(|attribute| match attribute {
+                StreamAttribute::Double("gen_ai.usage.cost_usd", value) => Some(*value),
+                _ => None,
+            });
+            assert_eq!(
+                recorded_cents,
+                Some(cents as i64),
+                "cents missing at {cents}"
+            );
+            assert_eq!(
+                recorded_usd,
+                Some(cents as f64 / 100.0),
+                "USD must be the one conversion of the same cents at {cents}"
+            );
+        }
+        assert_eq!(cents_to_usd(123), 1.23);
     }
 }
