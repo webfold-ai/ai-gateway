@@ -20,6 +20,7 @@ providers:
   - key: anthropic
     type: anthropic
     api_key: "<your-anthropic-api-key>"
+    base_url: "optional base url. If not provided, defaults to https://api.anthropic.com/v1"
 
   - key: the ops stack
     type: the ops stack
