@@ -33,14 +33,16 @@ mod reqwest_impl {
         pub client: Client,
         pub api_key: String,
         pub version: String,
+        pub base_url: String,
     }
 
     impl AnthropicHttp {
-        pub fn new(api_key: String) -> Self {
+        pub fn new(api_key: String, base_url: String) -> Self {
             Self {
                 client: Client::new(),
                 api_key,
                 version: "2023-06-01".into(),
+                base_url,
             }
         }
 
@@ -50,7 +52,7 @@ mod reqwest_impl {
         ) -> Result<AnthropicReply, String> {
             let resp = self
                 .client
-                .post("https://api.anthropic.com/v1/messages")
+                .post(format!("{}/messages", self.base_url))
                 .header("x-api-key", &self.api_key)
                 .header("anthropic-version", &self.version)
                 .json(body)
@@ -74,14 +76,16 @@ mod transport_impl {
         pub client: transport::http_client::Client,
         pub api_key: String,
         pub version: String,
+        pub base_url: String,
     }
 
     impl AnthropicHttp {
-        pub fn new(api_key: String) -> Self {
+        pub fn new(api_key: String, base_url: String) -> Self {
             Self {
                 client: transport::http_client::Client::new(),
                 api_key,
                 version: "2023-06-01".into(),
+                base_url,
             }
         }
 
@@ -92,7 +96,7 @@ mod transport_impl {
             let bytes = serde_json::to_vec(body).expect("serialize request body");
             let req = self
                 .client
-                .post("https://api.anthropic.com/v1/messages")
+                .post(format!("{}/messages", self.base_url))
                 .header(HeaderName::from_static("x-api-key"), self.api_key.as_str())
                 .header(
                     HeaderName::from_static("anthropic-version"),
@@ -120,9 +124,10 @@ mod tests {
         // Compile-time + runtime check: `AnthropicHttp` resolves through
         // the impl that the active feature picks, and the constructor
         // propagates the api key + Anthropic version.
-        let http = AnthropicHttp::new("test-key".into());
+        let http = AnthropicHttp::new("test-key".into(), "https://api.anthropic.com/v1".into());
         assert_eq!(http.version, "2023-06-01");
         assert_eq!(http.api_key, "test-key");
+        assert_eq!(http.base_url, "https://api.anthropic.com/v1");
     }
 
     #[test]
