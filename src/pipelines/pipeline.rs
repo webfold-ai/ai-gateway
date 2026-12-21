@@ -556,6 +556,13 @@ pub async fn chat_completions(
                 crate::redact::redact_chat_completion(&mut completion);
                 tracer.log_success(&completion);
                 let mut resp = Json(completion).into_response();
+                // The spend-ledger middleware rates the buffered completion after this
+                // handler returns; hand it the span so the cost attributes are written from
+                // that one rated event (the streamed path's meter does the same inline).
+                if budget.is_some() {
+                    resp.extensions_mut()
+                        .insert(crate::pipelines::otel::SharedSpan::new(tracer));
+                }
                 inject_provider_header(&mut resp, &provider_type);
                 return Ok(resp);
             }
@@ -834,6 +841,13 @@ async fn switchyard_chat_completions(
         crate::redact::redact_chat_completion(&mut completion);
         tracer.log_success(&completion);
         let mut resp = Json(completion).into_response();
+        // The spend-ledger middleware rates the buffered completion after this handler
+        // returns; hand it the span so the cost attributes are written from that one rated
+        // event (the streamed path's meter does the same inline).
+        if budget.is_some() {
+            resp.extensions_mut()
+                .insert(crate::pipelines::otel::SharedSpan::new(tracer));
+        }
         inject_provider_header(&mut resp, &provider_type);
         inject_route_headers(
             &mut resp,
@@ -1820,6 +1834,271 @@ mod tests {
             ],
         };
         (create_pipeline(&pipeline, &model_registry), calls, metrics)
+    }
+
+    // ── Item 768: the non-streamed span carries the rated cost ───────────
+
+    /// A non-streaming provider with an explicit usage, so the spend-ledger middleware rates
+    /// a real (non-estimated) event from it.
+    struct NonStreamUsageProvider {
+        key: String,
+        usage: Usage,
+    }
+
+    #[async_trait]
+    impl Provider for NonStreamUsageProvider {
+        fn new(_config: &ProviderConfig) -> Self {
+            unimplemented!("Use struct literal instead")
+        }
+
+        fn key(&self) -> String {
+            self.key.clone()
+        }
+
+        fn r#type(&self) -> ProviderType {
+            ProviderType::OpenAI
+        }
+
+        async fn chat_completions(
+            &self,
+            _payload: crate::models::chat::ChatCompletionRequest,
+            _model_config: &ModelConfig,
+        ) -> Result<crate::models::chat::ChatCompletionResponse, StatusCode> {
+            Ok(crate::models::chat::ChatCompletionResponse::NonStream(
+                crate::models::chat::ChatCompletion {
+                    id: "test-id".to_string(),
+                    object: Some("chat.completion".to_string()),
+                    created: Some(1700000000),
+                    model: "resolved-model".to_string(),
+                    choices: vec![],
+                    usage: self.usage.clone(),
+                    system_fingerprint: None,
+                },
+            ))
+        }
+
+        async fn completions(
+            &self,
+            _payload: CompletionRequest,
+            _model_config: &ModelConfig,
+        ) -> Result<crate::models::completion::CompletionResponse, StatusCode> {
+            unimplemented!()
+        }
+
+        async fn embeddings(
+            &self,
+            _payload: EmbeddingsRequest,
+            _model_config: &ModelConfig,
+        ) -> Result<crate::models::embeddings::EmbeddingsResponse, StatusCode> {
+            unimplemented!()
+        }
+    }
+
+    /// A chat pipeline with the spend ledger (so its middleware rates the buffered
+    /// completion) backed by a non-streaming mock upstream with `usage`.
+    fn build_nonstream_spend_pipeline(usage: Usage) -> Router {
+        let provider = Arc::new(NonStreamUsageProvider {
+            key: "mock-provider".to_string(),
+            usage,
+        }) as Arc<dyn Provider>;
+        let provider_registry = ProviderRegistry::from_mock("mock-provider".to_string(), provider);
+        let model_configs = vec![ModelConfig {
+            key: "mock-model".to_string(),
+            r#type: "mock-model".to_string(),
+            provider: "mock-provider".to_string(),
+            params: HashMap::new(),
+        }];
+        let model_registry = ModelRegistry::new(
+            &model_configs,
+            Arc::new(provider_registry),
+            Arc::new(Registry::new()),
+        )
+        .unwrap();
+        let pipeline = Pipeline {
+            name: "test".to_string(),
+            r#type: PipelineType::Chat,
+            plugins: vec![
+                PluginConfig::ModelRouter {
+                    models: vec!["mock-model".to_string()],
+                },
+                PluginConfig::SpendLedger {
+                    limit_cents: 1000,
+                    cost_cents_per_1k_tokens: 1000,
+                    currency: "USD".to_string(),
+                    tenant_limits: BTreeMap::new(),
+                    window_seconds: 0,
+                    open_mode: true,
+                    max_body_bytes: 1024 * 1024,
+                },
+            ],
+        };
+        create_pipeline(&pipeline, &model_registry)
+    }
+
+    /// A span exporter that keeps what it is given, so a test can read the span the gateway
+    /// would have sent to the collector. The process-wide provider is installed once; every
+    /// span in this test binary is captured and each test filters by its own request id.
+    #[derive(Clone, Debug, Default)]
+    struct RecordingExporter(
+        std::sync::Arc<std::sync::Mutex<Vec<opentelemetry_sdk::export::trace::SpanData>>>,
+    );
+
+    impl opentelemetry_sdk::export::trace::SpanExporter for RecordingExporter {
+        fn export(
+            &mut self,
+            batch: Vec<opentelemetry_sdk::export::trace::SpanData>,
+        ) -> futures::future::BoxFuture<'static, opentelemetry_sdk::export::trace::ExportResult>
+        {
+            let spans = self.0.clone();
+            Box::pin(async move {
+                spans.lock().unwrap().extend(batch);
+                Ok(())
+            })
+        }
+    }
+
+    fn recorded_spans()
+    -> std::sync::Arc<std::sync::Mutex<Vec<opentelemetry_sdk::export::trace::SpanData>>> {
+        use opentelemetry::global;
+        use opentelemetry_sdk::trace::TracerProvider;
+        use std::sync::{Arc, Mutex, OnceLock};
+        static SPANS: OnceLock<Arc<Mutex<Vec<opentelemetry_sdk::export::trace::SpanData>>>> =
+            OnceLock::new();
+        SPANS
+            .get_or_init(|| {
+                let spans = Arc::new(Mutex::new(Vec::new()));
+                let provider = TracerProvider::builder()
+                    .with_simple_exporter(RecordingExporter(spans.clone()))
+                    .build();
+                global::set_tracer_provider(provider);
+                spans
+            })
+            .clone()
+    }
+
+    fn exported_span(request_id: &str) -> opentelemetry_sdk::export::trace::SpanData {
+        let spans = recorded_spans();
+        let found = {
+            let guard = spans.lock().unwrap();
+            guard
+                .iter()
+                .find(|span| {
+                    span.attributes.iter().any(|kv| {
+                        kv.key.as_str() == "webfold.request_id"
+                            && kv.value.as_str().as_ref() == request_id
+                    })
+                })
+                .cloned()
+        };
+        found.unwrap_or_else(|| panic!("no exported span for request {request_id}"))
+    }
+
+    fn int_attribute(span: &opentelemetry_sdk::export::trace::SpanData, key: &str) -> Option<i64> {
+        span.attributes
+            .iter()
+            .find(|kv| kv.key.as_str() == key)
+            .and_then(|kv| match kv.value {
+                opentelemetry::Value::I64(value) => Some(value),
+                _ => None,
+            })
+    }
+
+    fn double_attribute(
+        span: &opentelemetry_sdk::export::trace::SpanData,
+        key: &str,
+    ) -> Option<f64> {
+        span.attributes
+            .iter()
+            .find(|kv| kv.key.as_str() == key)
+            .and_then(|kv| match kv.value {
+                opentelemetry::Value::F64(value) => Some(value),
+                _ => None,
+            })
+    }
+
+    fn bool_attribute(
+        span: &opentelemetry_sdk::export::trace::SpanData,
+        key: &str,
+    ) -> Option<bool> {
+        span.attributes
+            .iter()
+            .find(|kv| kv.key.as_str() == key)
+            .and_then(|kv| match kv.value {
+                opentelemetry::Value::Bool(value) => Some(value),
+                _ => None,
+            })
+    }
+
+    /// The trace ledger reads `gen_ai.usage.cost_usd`; the meter writes cents. A non-streamed
+    /// call must carry both on its serving span, from the one rated event, or every non-stream
+    /// call is invisible to the ledger at the span level.
+    #[tokio::test]
+    async fn a_nonstreamed_span_carries_cost_usd_equal_to_cost_estimate_cents_over_100() {
+        recorded_spans(); // the provider must be installed before the request makes a span
+        let usage = Usage {
+            prompt_tokens: 6,
+            completion_tokens: 4,
+            total_tokens: 10,
+            ..Default::default()
+        };
+        let app = build_nonstream_spend_pipeline(usage);
+        let (status, body, _) = send_chat_with(
+            app,
+            None,
+            Some("span-cost-final"),
+            chat_request_body("mock-model"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let span = exported_span("anonymous:span-cost-final");
+        let cents = int_attribute(&span, "gen_ai.usage.cost_estimate_cents")
+            .expect("the span carries the meter's cents");
+        let usd = double_attribute(&span, "gen_ai.usage.cost_usd")
+            .expect("the span carries the ledger's USD");
+        assert_eq!(
+            usd,
+            cents as f64 / 100.0,
+            "USD is the one conversion of the same cents, never a second cost"
+        );
+        assert_eq!(int_attribute(&span, "gen_ai.usage.total_tokens"), Some(10));
+        assert_eq!(bool_attribute(&span, "gen_ai.usage.estimated"), Some(false));
+        assert!(
+            span.attributes
+                .iter()
+                .all(|kv| kv.key.as_str() != "gen_ai.usage.streamed"),
+            "a non-streamed span must not claim to be streamed: {:?}",
+            span.attributes
+        );
+    }
+
+    /// The estimated case is labelled the way the streamed path labels it: an explicit
+    /// `gen_ai.usage.estimated=true` and no cost attribute, because an estimate is not a charge.
+    #[tokio::test]
+    async fn a_nonstreamed_estimated_span_is_labelled_and_carries_no_cost() {
+        recorded_spans(); // the provider must be installed before the request makes a span
+        let app = build_nonstream_spend_pipeline(Usage::default());
+        let (status, body, _) = send_chat_with(
+            app,
+            None,
+            Some("span-cost-estimated"),
+            chat_request_body("mock-model"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let span = exported_span("anonymous:span-cost-estimated");
+        assert_eq!(bool_attribute(&span, "gen_ai.usage.estimated"), Some(true));
+        assert_eq!(
+            int_attribute(&span, "gen_ai.usage.cost_estimate_cents"),
+            None,
+            "an estimate is never written as a cost"
+        );
+        assert_eq!(
+            double_attribute(&span, "gen_ai.usage.cost_usd"),
+            None,
+            "an estimate is never written as a cost"
+        );
     }
 
     async fn send_chat(app: Router, tenant: Option<&str>) -> (StatusCode, String) {

@@ -37,7 +37,7 @@ use crate::pipelines::app_metrics;
 use crate::pipelines::budget::{
     Budget, BudgetConfig, BudgetId, BudgetRefusal, LANE_HEADER, now_unix,
 };
-use crate::pipelines::otel::OtelTracer;
+use crate::pipelines::otel::{OtelTracer, SharedSpan};
 use crate::pipelines::usage_events::{
     Estimate, LLM_TOKENS_METER, Price, RatedUsageEvent, SCHEMA_VERSION, UsageRecorder,
 };
@@ -175,12 +175,16 @@ impl SpendLedger {
         self.metrics.clone()
     }
 
-    /// The rated event for one buffered completion, and the one charge it licenses.
+    /// The rated event for one buffered completion, and the one charge it licenses. When the
+    /// serving span was handed over by the handler, the event is written onto it too - the same
+    /// attributes the streamed path records from its settled event, so a non-streamed call is
+    /// not invisible to the trace ledger.
     fn record_completion(
         &self,
         id: &BudgetId,
         completion: &ChatCompletion,
         metering: &CompletionMetering<'_>,
+        span: Option<&mut OtelTracer>,
     ) -> Result<(), BudgetRefusal> {
         let request_id = metering.request_id;
         let provider = metering.provider;
@@ -220,6 +224,15 @@ impl SpendLedger {
             estimated,
             occurred_at: now_unix(),
         };
+        if let Some(span) = span {
+            if event.estimated {
+                // An estimate is labelled, never written as a cost: the same rule the
+                // streamed path applies to its uncharged estimate.
+                span.record_estimated_event(&event);
+            } else {
+                span.record_completion_event(&event);
+            }
+        }
         let outcome = self.recorder.record_outcome(event);
         app_metrics::record_usage_delivery(
             &self.metrics,
@@ -859,6 +872,12 @@ pub async fn spend_ledger_middleware(
     };
 
     let mut parts = parts;
+    // The handler hands its serving span over on the response, so the cost attributes are
+    // written from the one rated event below - never from a second, independent computation.
+    let mut span = parts
+        .extensions
+        .remove::<SharedSpan>()
+        .and_then(|shared| shared.take());
     if parts.status.is_success()
         && let Ok(completion) = serde_json::from_slice::<ChatCompletion>(&bytes)
     {
@@ -880,7 +899,7 @@ pub async fn spend_ledger_middleware(
             latency_ms,
             prompt_fallback: prompt_tokens_fallback,
         };
-        if let Err(refusal) = ledger.record_completion(&id, &completion, &metering) {
+        if let Err(refusal) = ledger.record_completion(&id, &completion, &metering, span.as_mut()) {
             // The upstream answered but the ceiling was crossed: the caller gets the typed
             // refusal, never a completion it did not pay for. The event is the record.
             return echo_request_id(refusal.into_response(), &identity.id);
@@ -951,7 +970,7 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), &metering("r1"))
+            .record_completion(&id, &completion(10), &metering("r1"), None)
             .expect("within budget");
         assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 10);
         let rows = ledger.recorder.log.fold("acme", 100);
@@ -966,10 +985,10 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), &metering("r1"))
+            .record_completion(&id, &completion(10), &metering("r1"), None)
             .expect("within budget");
         ledger
-            .record_completion(&id, &completion(10), &metering("r1"))
+            .record_completion(&id, &completion(10), &metering("r1"), None)
             .expect("the replay is admitted");
         assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 10);
         assert_eq!(ledger.recorder.log.len(), 1);
@@ -981,7 +1000,7 @@ mod tests {
         let ledger = ledger(5, 1000);
         let id = BudgetId::new("acme", None);
         let refusal = ledger
-            .record_completion(&id, &completion(10), &metering("r1"))
+            .record_completion(&id, &completion(10), &metering("r1"), None)
             .expect_err("over the ceiling");
         assert_eq!(refusal.error.kind, BUDGET_EXCEEDED);
         assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 0);
@@ -1150,10 +1169,10 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), &metering("r1"))
+            .record_completion(&id, &completion(10), &metering("r1"), None)
             .unwrap();
         ledger
-            .record_completion(&id, &completion(20), &metering("r2"))
+            .record_completion(&id, &completion(20), &metering("r2"), None)
             .unwrap();
         for event in ledger.recorder.log.events() {
             log.append(event);
@@ -1166,10 +1185,10 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), &metering("acme:retry-1"))
+            .record_completion(&id, &completion(10), &metering("acme:retry-1"), None)
             .unwrap();
         ledger
-            .record_completion(&id, &completion(10), &metering("acme:retry-1"))
+            .record_completion(&id, &completion(10), &metering("acme:retry-1"), None)
             .unwrap();
         assert_eq!(
             ledger.budget.snapshot(&id).unwrap().spent_cents,
@@ -1215,7 +1234,7 @@ mod tests {
         let second = request_identity(Some("acme"), &HeaderMap::new(), None);
         for identity in [&first, &second] {
             ledger
-                .record_completion(&id, &completion(10), &metering(&identity.key))
+                .record_completion(&id, &completion(10), &metering(&identity.key), None)
                 .expect("within budget");
         }
         assert_eq!(
@@ -1294,10 +1313,10 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), &metering("r1"))
+            .record_completion(&id, &completion(10), &metering("r1"), None)
             .unwrap();
         ledger
-            .record_completion(&id, &completion(10), &metering("r1"))
+            .record_completion(&id, &completion(10), &metering("r1"), None)
             .unwrap();
         let rendered = ledger.metrics.render();
         let line = rendered
