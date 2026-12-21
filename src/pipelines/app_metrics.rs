@@ -170,8 +170,10 @@ pub fn record_usage_event(
     served: &str,
     cost_cents: u64,
     estimated: bool,
+    streamed: bool,
 ) {
     let estimated = if estimated { "true" } else { "false" };
+    let streamed = if streamed { "true" } else { "false" };
     add_counter(
         registry,
         USAGE_EVENTS_METRIC,
@@ -190,7 +192,7 @@ pub fn record_usage_event(
             ("tenant", tenant),
             ("lane", lane.unwrap_or("")),
             ("model", served),
-            ("streamed", "true"),
+            ("streamed", streamed),
             ("estimated", estimated),
         ],
         cost_cents,

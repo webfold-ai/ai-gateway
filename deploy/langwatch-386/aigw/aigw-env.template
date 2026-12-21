@@ -35,5 +35,12 @@ AIGW_COST_CURRENCY
 AIGW_SPEND_WINDOW_SECONDS
 AIGW_KEY_DIGEST_HEX
 
+# --- the usage record layer: where the rated event is posted (the settlement reads it)
+# --- and the durable local copy the /spend fold is recomputed from after a restart
+OPENMETER_URL
+OPENMETER_API_KEY
+OPENMETER_SOURCE
+USAGE_EVENT_LOG
+
 # --- image defaults, not deployment values (do not set them in the env file)
 # PATH  SSL_CERT_FILE

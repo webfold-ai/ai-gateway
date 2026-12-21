@@ -100,25 +100,37 @@ and never a second charge.
 
 ## Delivery, identity and durability
 
-* **One owner per call (the ownership rule).** The saas-api's gateway proxy
-  (`webfold-saas-api`'s `src/ai_gateway.rs`) already records a gateway call as the `llm.tokens`
-  meter after the call returns. A call that comes through it carries the `x-ptyktos-member`
-  header it sets; the gateway records that call with `billing_owned: true` and does **not** post
-  it to the meter store. A call made directly to the gateway has no such header and is posted.
-  The rule is on the event, so the record says who owns the charge.
-* **The idempotency key is the caller's identity, not a fresh UUID.** The gateway honours
-  `x-request-id`: the key is `<tenant>:<x-request-id>` (tenant-scoped so tenants cannot
-  collide), and only a caller that sends no id gets a generated UUID. A retry that repeats the
-  header is the same event and charges once.
-* **Delivery has an outbox, not a log line.** A failed post is counted
-  (`ptyktos_gateway_usage_delivery_failures_total`), kept in a bounded outbox
-  (`ptyktos_gateway_usage_outbox_pending`; the overflow is counted in
-  `ptyktos_gateway_usage_events_dropped_total`, never silent) and retried by
-  `UsageRecorder::retry_pending`.
+* **One producer, one consumer.** The gateway posts the rated usage event for **every call it
+  serves** - it is the single producer of `llm.tokens` for gateway traffic. The consumer is the
+  saas-api settlement path (the item 203 / 367 code: `src/billing/settlement.rs` reads the meter
+  totals per tenant / period / meter and posts one reference-keyed debit). A caller header is
+  never a billing marker: the earlier `x-ptyktos-member` rule was wrong in both directions (an
+  unauthenticated caller could suppress its own event, and the saas-api's `judge_completion`
+  sends the header without recording `llm.tokens`).
+  **The saas-api half (a second PR, `webfold-ai/saas-api`):** `src/ai_gateway.rs` stops
+  recording `llm.tokens` after a gateway-routed call (the record at the `chat_completions`
+  return), so the gateway's event is the only record, and the settlement path prices it from
+  OpenMeter as it already does. Until that PR lands, the saas-api keeps its own record and the
+  gateway's event is a second source for the same tokens; the double is removed on the saas-api
+  side, never by trusting the caller.
+* **The idempotency key is bound to the request content.** The gateway honours `x-request-id`
+  and echoes it on the response; the key is `<tenant>:<id>:<content digest>` (the first 8 bytes
+  of sha256 over the request body). A retry with the same id and body is the same event; the
+  same id on a different body is keyed separately (never a hidden charge); a retry with no id
+  gets a deterministic `content-<digest>` id, so an identical retry still dedupes.
+* **Delivery is outbox-first and awaited by a flusher.** The durable append happens first, then
+  the event goes to a bounded outbox. A periodic task in the serving process drains it through
+  the sink, awaiting each delivery: a failure is counted
+  (`ptyktos_gateway_usage_delivery_failures_total`), kept in the outbox
+  (`ptyktos_gateway_usage_outbox_pending`) and retried; an overflow is counted
+  (`ptyktos_gateway_usage_events_dropped_total`), never silent. `deploy/langwatch-386/aigw.yml`
+  and `aigw/aigw-env.template` carry `OPENMETER_URL` and `USAGE_EVENT_LOG` by name (the values
+  come from the service plane).
 * **The fold survives a restart through a durable local copy.** With `USAGE_EVENT_LOG` set,
   `UsageEventLog` appends each event as one JSON line and `fsync`s it before returning, and a
   reopened log reads them back - the fold is recomputed from that copy. OpenMeter remains the
-  billing record; the local copy is what makes the projection recomputable without it.
+  billing record; the local copy is what makes the projection recomputable without it, and a
+  replay from it is idempotent at OpenMeter by the CloudEvent id + source.
 
 
 ## Correspondences

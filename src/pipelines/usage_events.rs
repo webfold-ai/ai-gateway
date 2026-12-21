@@ -130,12 +130,6 @@ pub struct RatedUsageEvent {
     /// `true` when the provider sent no usage: the token count is the gateway's fallback and
     /// the cost is an ESTIMATE, explicitly unknown, never presented as a measured figure.
     pub estimated: bool,
-    /// The call came through the billing stack's own gateway proxy
-    /// (`webfold-saas-api`'s `src/ai_gateway.rs`, which records `llm.tokens` itself): the
-    /// gateway keeps the record but does not deliver it to the settlement meter, so the call
-    /// is billed once, by its owner.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub billing_owned: bool,
     pub occurred_at: u64,
 }
 
@@ -437,21 +431,23 @@ impl EstimateProjection {
 /// Where an appended event is delivered. The log is the record; the sink is how the same record
 /// reaches the billing stack's store. A delivery failure is logged, never a reason to lose the
 /// local record or to refuse the request (the gateway keeps serving; the event stays in the log).
+#[async_trait::async_trait]
 pub trait UsageSink: Send + Sync {
     fn name(&self) -> &'static str;
-    fn deliver(&self, event: &RatedUsageEvent) -> Result<(), String>;
+    async fn deliver(&self, event: &RatedUsageEvent) -> Result<(), String>;
 }
 
 /// A sink that records nothing (the default: no billing endpoint configured).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NullSink;
 
+#[async_trait::async_trait]
 impl UsageSink for NullSink {
     fn name(&self) -> &'static str {
         "null"
     }
 
-    fn deliver(&self, _event: &RatedUsageEvent) -> Result<(), String> {
+    async fn deliver(&self, _event: &RatedUsageEvent) -> Result<(), String> {
         Ok(())
     }
 }
@@ -499,44 +495,34 @@ impl OpenMeterSink {
     pub fn source(&self) -> &str {
         &self.source
     }
-
-    /// Deliver asynchronously when a runtime is available: the SSE loop must not block on the
-    /// billing endpoint. Without a runtime (a unit test) the request is not sent.
-    fn spawn_delivery(&self, body: String) -> Result<(), String> {
-        let handle = tokio::runtime::Handle::try_current()
-            .map_err(|_| "no tokio runtime: event kept in the log, not delivered".to_string())?;
-        let client = self.client.clone();
-        let url = format!("{}/api/v1/events", self.url);
-        let api_key = self.api_key.clone();
-        handle.spawn(async move {
-            let mut request = client
-                .post(&url)
-                .header("content-type", "application/cloudevents+json")
-                .body(body);
-            if let Some(key) = api_key {
-                request = request.bearer_auth(key);
-            }
-            match request.send().await {
-                Ok(response) if response.status().is_success() => {}
-                Ok(response) => tracing::warn!(
-                    status = response.status().as_u16(),
-                    "usage event delivery was refused by the record layer"
-                ),
-                Err(error) => tracing::warn!(error = %error, "usage event delivery failed"),
-            }
-        });
-        Ok(())
-    }
 }
 
+#[async_trait::async_trait]
 impl UsageSink for OpenMeterSink {
     fn name(&self) -> &'static str {
         "openmeter"
     }
 
-    fn deliver(&self, event: &RatedUsageEvent) -> Result<(), String> {
+    /// The real request, awaited: a 5xx or an unreachable store is an `Err` the outbox keeps
+    /// the event for, never a success.
+    async fn deliver(&self, event: &RatedUsageEvent) -> Result<(), String> {
         let body = event.cloud_event(&self.source).to_string();
-        self.spawn_delivery(body)
+        let mut request = self
+            .client
+            .post(format!("{}/api/v1/events", self.url))
+            .header("content-type", "application/cloudevents+json")
+            .body(body);
+        if let Some(key) = &self.api_key {
+            request = request.bearer_auth(key);
+        }
+        match request.send().await {
+            Ok(response) if response.status().is_success() => Ok(()),
+            Ok(response) => Err(format!(
+                "the record layer refused the event: HTTP {}",
+                response.status().as_u16()
+            )),
+            Err(error) => Err(error.to_string()),
+        }
     }
 }
 
@@ -545,12 +531,21 @@ impl UsageSink for OpenMeterSink {
 pub struct RecordOutcome {
     /// The event was new (and therefore may be charged once).
     pub new: bool,
-    /// The event needed no delivery, or the delivery succeeded.
-    pub delivered: bool,
-    /// The delivery failed and the event is in the outbox for a retry.
+    /// The event is an estimate: kept in the fold, never posted to the settlement meter.
+    pub not_posted: bool,
+    /// The event is in the outbox for the flusher.
     pub queued: bool,
-    /// The outbox was full: the oldest queued event was dropped (and counted).
+    /// The outbox was full: the oldest queued event was dropped (and counted; it is still in
+    /// the durable log, so a replay can re-post it - the CloudEvent id makes that idempotent).
     pub dropped: bool,
+}
+
+/// What one flush did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FlushOutcome {
+    pub delivered: usize,
+    pub failed: usize,
+    pub remaining: usize,
 }
 
 /// How many undelivered events the outbox holds before the oldest is dropped.
@@ -616,66 +611,63 @@ impl UsageRecorder {
         self.record_outcome(event).new
     }
 
-    /// Record `event` and deliver it, keeping a bounded outbox on failure. An event that is an
-    /// estimate, or that the billing stack already owns, is kept in the log and never posted as
-    /// a charge.
+    /// Record `event` and queue it for delivery. The durable append happens first; a
+    /// non-estimated event then goes to the bounded outbox, which the flusher drains. An
+    /// estimate is kept in the fold, labelled, and never queued.
     pub fn record_outcome(&self, event: RatedUsageEvent) -> RecordOutcome {
         self.estimates.clear(&event.request_id);
         let new = self.log.append(event.clone());
         let mut outcome = RecordOutcome {
             new,
-            delivered: false,
+            not_posted: false,
             queued: false,
             dropped: false,
         };
         if !new {
             return outcome;
         }
-        if event.estimated || event.billing_owned {
-            // Nothing is owed to the settlement meter: an estimate is an explicit unknown and
-            // a billing-stack-owned call is already metered by its owner. The event stays in
-            // the fold, labelled.
-            outcome.delivered = true;
+        if event.estimated {
+            outcome.not_posted = true;
             return outcome;
         }
-        match self.sink.deliver(&event) {
-            Ok(()) => outcome.delivered = true,
-            Err(error) => {
-                self.delivery_failures.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!(error = %error, sink = self.sink.name(), "usage event delivery failed; queued for retry");
-                let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
-                if outbox.len() >= OUTBOX_CAP {
-                    outbox.pop_front();
-                    self.dropped.fetch_add(1, Ordering::Relaxed);
-                    outcome.dropped = true;
-                }
-                outbox.push_back(event);
-                outcome.queued = true;
-            }
+        let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
+        if outbox.len() >= OUTBOX_CAP {
+            outbox.pop_front();
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            outcome.dropped = true;
         }
+        outbox.push_back(event);
+        outcome.queued = true;
         outcome
     }
 
-    /// Retry every queued delivery once. Returns how many are still queued. A caller (or a
-    /// timer in the serving process) can drain it without losing an event to a transient outage.
-    pub fn retry_pending(&self) -> usize {
+    /// Drain the outbox once through the sink, awaiting each delivery. A failed event stays
+    /// queued and is counted; a delivered one is gone. The periodic flusher in the serving
+    /// process calls this, and a test can await it directly.
+    pub async fn flush(&self) -> FlushOutcome {
         let pending: Vec<RatedUsageEvent> = {
             let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
             outbox.drain(..).collect()
         };
         let mut still = VecDeque::new();
+        let mut outcome = FlushOutcome::default();
         for event in pending {
-            if let Err(error) = self.sink.deliver(&event) {
-                tracing::warn!(error = %error, "usage event retry failed; kept in the outbox");
-                still.push_back(event);
+            match self.sink.deliver(&event).await {
+                Ok(()) => outcome.delivered += 1,
+                Err(error) => {
+                    outcome.failed += 1;
+                    self.delivery_failures.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!(error = %error, sink = self.sink.name(), "usage event delivery failed; kept in the outbox");
+                    still.push_back(event);
+                }
             }
         }
-        let remaining = still.len();
         let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
-        // Anything appended while the retry ran stays behind the retried ones.
+        // Anything appended while the flush ran stays behind the retried ones.
         still.append(&mut outbox);
         *outbox = still;
-        remaining
+        outcome.remaining = outbox.len();
+        outcome
     }
 
     pub fn outbox_len(&self) -> usize {
@@ -703,12 +695,13 @@ pub struct RecordingSink {
 }
 
 #[cfg(test)]
+#[async_trait::async_trait]
 impl UsageSink for RecordingSink {
     fn name(&self) -> &'static str {
         "recording"
     }
 
-    fn deliver(&self, event: &RatedUsageEvent) -> Result<(), String> {
+    async fn deliver(&self, event: &RatedUsageEvent) -> Result<(), String> {
         if self.fail.load(Ordering::Relaxed) {
             return Err("recording sink refuses".to_string());
         }
@@ -746,7 +739,6 @@ mod tests {
             price_version: Price::new(100, "USD").version(),
             cost_cents: cost,
             estimated: false,
-            billing_owned: false,
             occurred_at: 1_767_000_000,
         }
     }
@@ -853,10 +845,7 @@ mod tests {
 
     #[test]
     fn the_durable_log_reloads_its_fold() {
-        let dir = tempfile::Builder::new()
-            .prefix("item739-log")
-            .tempdir_in("target")
-            .expect("a scratch dir in the build cache");
+        let dir = tempfile::tempdir().expect("the OS scratch dir");
         let path = dir.path().join("events.jsonl");
         {
             let log = UsageEventLog::open(&path);
@@ -873,49 +862,60 @@ mod tests {
         assert_eq!(reopened.len(), 2);
     }
 
-    #[test]
-    fn a_failed_delivery_is_queued_and_counted_then_retried() {
+    #[tokio::test]
+    async fn a_dead_store_is_an_error_and_its_event_stays_queued() {
+        // Port 1 has no listener: the real OpenMeter sink must refuse, not claim success.
+        let sink = Arc::new(OpenMeterSink::new("http://127.0.0.1:1", None, "ai-gateway"));
+        assert!(
+            sink.deliver(&event("r1", "acme", "m", 10, 1))
+                .await
+                .is_err(),
+            "an unreachable store is an error"
+        );
+        let recorder = UsageRecorder::new(UsageEventLog::new(), EstimateProjection::new(), sink);
+        recorder.record(event("r1", "acme", "m", 10, 1));
+        assert_eq!(recorder.outbox_len(), 1, "queued before the attempt");
+        let flush = recorder.flush().await;
+        assert_eq!(flush.failed, 1);
+        assert_eq!(flush.remaining, 1, "kept for a later live store");
+        assert_eq!(recorder.delivery_failures(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_delivery_is_queued_and_counted_then_retried() {
         let sink = RecordingSink::default();
         sink.fail.store(true, Ordering::Relaxed);
         let recorder = recorder_with(sink.clone());
         let outcome = recorder.record_outcome(event("r1", "acme", "m", 10, 1));
-        assert!(outcome.new && outcome.queued && !outcome.delivered);
-        assert_eq!(recorder.outbox_len(), 1, "kept for replay, not lost");
+        assert!(outcome.new && outcome.queued);
+        assert_eq!(recorder.outbox_len(), 1, "queued before any attempt");
+
+        let flush = recorder.flush().await;
+        assert_eq!(flush.failed, 1);
+        assert_eq!(flush.remaining, 1, "kept for retry, not lost");
         assert_eq!(recorder.delivery_failures(), 1);
         assert_eq!(recorder.dropped(), 0);
         assert_eq!(sink.delivered.lock().unwrap().len(), 0);
 
         sink.fail.store(false, Ordering::Relaxed);
-        assert_eq!(recorder.retry_pending(), 0);
-        assert_eq!(recorder.outbox_len(), 0);
-        assert_eq!(sink.delivered.lock().unwrap().len(), 1);
+        let flush = recorder.flush().await;
+        assert_eq!(flush.delivered, 1);
+        assert_eq!(flush.remaining, 0);
+        assert_eq!(sink.delivered.lock().unwrap().len(), 1, "no duplicate");
     }
 
     #[test]
-    fn an_estimated_event_is_kept_but_never_delivered() {
+    fn an_estimated_event_is_kept_but_never_queued() {
         let sink = RecordingSink::default();
         let recorder = recorder_with(sink.clone());
         let mut estimated = event("r1", "acme", "m", 20, 2);
         estimated.estimated = true;
         let outcome = recorder.record_outcome(estimated);
-        assert!(outcome.new && outcome.delivered, "nothing was owed");
+        assert!(outcome.new && outcome.not_posted);
+        assert_eq!(recorder.outbox_len(), 0, "an estimate is never posted");
         assert_eq!(recorder.log.len(), 1, "the labelled event is the record");
         assert_eq!(sink.delivered.lock().unwrap().len(), 0);
         assert_eq!(recorder.log.fold("acme", 100)[0].cost_cents, 0);
         assert_eq!(recorder.log.fold("acme", 100)[0].estimated_cents, 2);
-    }
-
-    #[test]
-    fn a_billing_owned_call_is_kept_but_not_delivered_and_a_direct_call_is() {
-        let sink = RecordingSink::default();
-        let recorder = recorder_with(sink.clone());
-        let mut owned = event("r1", "acme", "m", 10, 1);
-        owned.billing_owned = true;
-        recorder.record(owned);
-        recorder.record(event("r2", "acme", "m", 10, 1));
-        let delivered = sink.delivered.lock().unwrap();
-        assert_eq!(delivered.len(), 1, "only the direct call is posted");
-        assert_eq!(delivered[0].request_id, "r2");
-        assert_eq!(recorder.log.len(), 2, "both are in the gateway fold");
     }
 }

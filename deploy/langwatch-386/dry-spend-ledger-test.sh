@@ -358,18 +358,15 @@ read_json() {
         "http://127.0.0.1:$GW_PORT/api/v1/$2" || note "read $2 failed"
 }
 
-# The six review shapes, in order:
+# The review shapes, in order:
 #   usage + retry (same x-request-id)  -> G4: one event, one charge
 #   no usage chunk                    -> G5: labelled estimate, never a charge
-#   billing-stack-owned call          -> G1: recorded, not posted
 #   client disconnect mid-stream      -> G2: an event appended, the estimate cleared
 call_gateway usage-1 "usage" dry-A - 20
 sleep 1
 call_gateway usage-retry "usage" dry-A - 20
 sleep 1
 call_gateway no-usage "no-usage" dry-B - 20
-sleep 1
-call_gateway owned "usage" dry-C dry-member 20
 sleep 2
 read_json "$BASE/spend-after.json" spend
 read_json "$BASE/estimates-after.json" spend/estimates
@@ -431,23 +428,23 @@ failures = []
 a = after[0] if after else {}
 f = final[0] if final else {}
 if not after:
-    failures.append("no /spend row after the first four calls")
+    failures.append("no /spend row after the first three calls")
 else:
-    if a.get("events") != 3:
-        failures.append("G4/G1/G5: events %s != 3 (the retry must not append; the no-usage and owned calls each do)" % a.get("events"))
-    if a.get("cost_cents") != 2:
-        failures.append("G5: cost_cents %s != 2 (the usage call + the owned call; the estimate is never charged)" % a.get("cost_cents"))
+    if a.get("events") != 2:
+        failures.append("G4/G5: events %s != 2 (the retry must not append; the no-usage call does)" % a.get("events"))
+    if a.get("cost_cents") != 1:
+        failures.append("G5: cost_cents %s != 1 (the usage call; the estimate is never charged)" % a.get("cost_cents"))
     if a.get("estimated_events") != 1:
         failures.append("G5: estimated_events %s != 1" % a.get("estimated_events"))
     if not (a.get("estimated_cents") or 0) > 0:
         failures.append("G5: the no-usage call is not labelled")
 if len(delivered) != 1:
-    failures.append("G1/G3: %d events delivered to the meter store, expected 1 (the direct usage call only)" % len(delivered))
+    failures.append("G3: %d events delivered to the meter store, expected 1 (the usage call only)" % len(delivered))
 if not final:
     failures.append("no /spend row at the end")
 else:
-    if f.get("events") != 4:
-        failures.append("G2: events %s != 4 (the disconnect appends)" % f.get("events"))
+    if f.get("events") != 3:
+        failures.append("G2: events %s != 3 (the disconnect appends)" % f.get("events"))
     if f.get("estimated_events") != 2:
         failures.append("G2: estimated_events %s != 2" % f.get("estimated_events"))
 if not mid:
@@ -459,5 +456,5 @@ if end:
 if failures:
     print("FAIL: " + "; ".join(failures))
     sys.exit(1)
-print("PASS: six shapes - retry deduped, estimate uncharged and labelled, owned call not posted, disconnect finalized")
+print("PASS: shapes - retry deduped, estimate uncharged and labelled, disconnect finalized")
 PY
