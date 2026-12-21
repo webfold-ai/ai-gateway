@@ -19,6 +19,23 @@ pub trait RecordSpan {
     fn record_span(&self, span: &mut BoxedSpan);
 }
 
+/// A serving span handed from the handler to the middleware that rates the response. The span
+/// sits behind a shared lock because response extensions require `Clone`, and it is taken
+/// exactly once - by the one meter that writes the cost attributes from the rated event.
+#[derive(Clone, Default)]
+pub struct SharedSpan(std::sync::Arc<std::sync::Mutex<Option<OtelTracer>>>);
+
+impl SharedSpan {
+    pub fn new(tracer: OtelTracer) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(tracer))))
+    }
+
+    /// Take the span out, leaving the shared slot empty: a second reader gets `None`.
+    pub fn take(&self) -> Option<OtelTracer> {
+        self.0.lock().ok().and_then(|mut span| span.take())
+    }
+}
+
 pub struct OtelTracer {
     span: BoxedSpan,
     accumulated_completion: Option<ChatCompletion>,
@@ -173,12 +190,9 @@ impl OtelTracer {
         }
     }
 
-    /// Record the spend meter's attributes on the streamed span: the tenant and lane the spend
-    /// is charged to, the cost estimate and the streamed marker. Together with
-    /// [`RecordSpan for Usage`] (prompt/completion/total) and the response model this is the
-    /// same span shape a non-streamed completion gets.
-    pub fn record_stream_attributes(&mut self, tenant: &str, lane: Option<&str>, cost_cents: u64) {
-        for attribute in stream_attributes(tenant, lane, cost_cents) {
+    /// Apply one attribute list to the span.
+    fn record_attributes(&mut self, attributes: Vec<StreamAttribute>) {
+        for attribute in attributes {
             match attribute {
                 StreamAttribute::Text(key, value) => {
                     self.span.set_attribute(KeyValue::new(key, value))
@@ -196,27 +210,10 @@ impl OtelTracer {
         }
     }
 
-    /// Record the settled usage event on the streamed span: the same cost attributes as
-    /// [`Self::record_stream_attributes`] (one number, carried as integer cents and as USD), plus
-    /// the event's identity and its explicit estimate label. The ledger and the span therefore
-    /// read the same record, never two independently computed numbers.
-    pub fn record_usage_event(&mut self, event: &crate::pipelines::usage_events::RatedUsageEvent) {
-        for attribute in stream_attributes(&event.tenant, event.key.as_deref(), event.cost_cents) {
-            match attribute {
-                StreamAttribute::Text(key, value) => {
-                    self.span.set_attribute(KeyValue::new(key, value))
-                }
-                StreamAttribute::Int(key, value) => {
-                    self.span.set_attribute(KeyValue::new(key, value))
-                }
-                StreamAttribute::Double(key, value) => {
-                    self.span.set_attribute(KeyValue::new(key, value))
-                }
-                StreamAttribute::Bool(key, value) => {
-                    self.span.set_attribute(KeyValue::new(key, value))
-                }
-            }
-        }
+    /// The event's identity and labels, shared by the streamed and non-streamed paths so the
+    /// two spans read the same record: the request id, the price version, the explicit
+    /// estimate label and the cached-token count.
+    fn record_event_identity(&mut self, event: &crate::pipelines::usage_events::RatedUsageEvent) {
         self.span.set_attribute(KeyValue::new(
             "webfold.request_id",
             event.request_id.clone(),
@@ -231,6 +228,61 @@ impl OtelTracer {
             "gen_ai.usage.cached_tokens",
             i64::from(event.tokens_cached),
         ));
+    }
+
+    /// Record the spend meter's attributes on the streamed span: the tenant and lane the spend
+    /// is charged to, the cost estimate and the streamed marker. Together with
+    /// [`RecordSpan for Usage`] (prompt/completion/total) and the response model this is the
+    /// same span shape a non-streamed completion gets.
+    pub fn record_stream_attributes(&mut self, tenant: &str, lane: Option<&str>, cost_cents: u64) {
+        self.record_attributes(stream_attributes(tenant, lane, cost_cents));
+    }
+
+    /// Record the settled usage event on the streamed span: the same cost attributes as
+    /// [`Self::record_stream_attributes`] (one number, carried as integer cents and as USD), plus
+    /// the event's identity and its explicit estimate label. The ledger and the span therefore
+    /// read the same record, never two independently computed numbers.
+    pub fn record_usage_event(&mut self, event: &crate::pipelines::usage_events::RatedUsageEvent) {
+        self.record_attributes(stream_attributes(
+            &event.tenant,
+            event.key.as_deref(),
+            event.cost_cents,
+        ));
+        self.record_event_identity(event);
+    }
+
+    /// Record the settled usage event on a NON-streamed serving span: the same cost attributes
+    /// as the streamed path (`usage_attributes` is what `stream_attributes` adds its marker to),
+    /// from the same rated event and the same single conversion - only the streamed marker is
+    /// absent, because this response was not streamed.
+    pub fn record_completion_event(
+        &mut self,
+        event: &crate::pipelines::usage_events::RatedUsageEvent,
+    ) {
+        self.record_attributes(completion_attributes(
+            &event.tenant,
+            event.key.as_deref(),
+            event.cost_cents,
+        ));
+        self.record_event_identity(event);
+    }
+
+    /// Record a span whose event was already recorded under the same request id: its identity
+    /// and an explicit dedupe label, never a second cost. A retry is the same event, so its
+    /// span must not read as a second charge.
+    pub fn record_deduped_event(
+        &mut self,
+        event: &crate::pipelines::usage_events::RatedUsageEvent,
+    ) {
+        self.span
+            .set_attribute(KeyValue::new("webfold.tenant", event.tenant.clone()));
+        if let Some(lane) = &event.key {
+            self.span
+                .set_attribute(KeyValue::new("webfold.lane", lane.clone()));
+        }
+        self.record_event_identity(event);
+        self.span
+            .set_attribute(KeyValue::new("gen_ai.usage.deduped", true));
     }
 
     /// Record an event whose cost is an explicit UNKNOWN on the span: its identity and the
@@ -254,6 +306,7 @@ impl OtelTracer {
             "webfold.price_version",
             event.price_version.clone(),
         ));
+        // The label is this method's contract: an estimate is never presented as a charge.
         self.span
             .set_attribute(KeyValue::new("gen_ai.usage.estimated", true));
         self.span.set_attribute(KeyValue::new(
@@ -500,16 +553,11 @@ pub fn cents_to_usd(cost_cents: u64) -> f64 {
     cost_cents as f64 / 100.0
 }
 
-/// The attributes the streamed spend path adds to the span, matching the non-streamed shape:
-/// the served model and the usage attributes come from the accumulated completion, these are
-/// the budget-side ones. The cost is carried twice, from one number: the meter's integer
+/// The cost attributes every serving span carries, streamed or not: the tenant and lane the
+/// spend is charged to, and the cost carried twice from one number - the meter's integer
 /// `cost_estimate_cents` and the `cost_usd` the trace ledger normaliser reads. The ledger is a
 /// reader of what was emitted, so the conversion lives here and nowhere else.
-pub fn stream_attributes(
-    tenant: &str,
-    lane: Option<&str>,
-    cost_cents: u64,
-) -> Vec<StreamAttribute> {
+pub fn usage_attributes(tenant: &str, lane: Option<&str>, cost_cents: u64) -> Vec<StreamAttribute> {
     let mut attributes = vec![StreamAttribute::Text("webfold.tenant", tenant.to_string())];
     if let Some(lane) = lane {
         attributes.push(StreamAttribute::Text("webfold.lane", lane.to_string()));
@@ -522,8 +570,29 @@ pub fn stream_attributes(
         "gen_ai.usage.cost_usd",
         cents_to_usd(cost_cents),
     ));
+    attributes
+}
+
+/// The attributes the streamed spend path adds to the span: the shared cost attributes plus
+/// the streamed marker.
+pub fn stream_attributes(
+    tenant: &str,
+    lane: Option<&str>,
+    cost_cents: u64,
+) -> Vec<StreamAttribute> {
+    let mut attributes = usage_attributes(tenant, lane, cost_cents);
     attributes.push(StreamAttribute::Bool("gen_ai.usage.streamed", true));
     attributes
+}
+
+/// The attributes a non-streamed serving span carries: the same cost attributes as the
+/// streamed path, from the same rated event, without the streamed marker.
+pub fn completion_attributes(
+    tenant: &str,
+    lane: Option<&str>,
+    cost_cents: u64,
+) -> Vec<StreamAttribute> {
+    usage_attributes(tenant, lane, cost_cents)
 }
 
 impl RecordSpan for EmbeddingUsage {
@@ -657,5 +726,33 @@ mod tests {
             );
         }
         assert_eq!(cents_to_usd(123), 1.23);
+    }
+
+    /// The non-streamed span carries the same cost attributes as the streamed one - the same
+    /// cents value and the same one conversion to USD - and only lacks the streamed marker.
+    #[test]
+    fn non_streamed_span_attributes_carry_the_same_cost_without_the_streamed_marker() {
+        for cents in [0u64, 1, 7, 100, 12_345] {
+            let streamed = stream_attributes("acme", Some("eu-1"), cents);
+            let served = completion_attributes("acme", Some("eu-1"), cents);
+            assert_eq!(
+                served,
+                streamed
+                    .iter()
+                    .filter(|attribute| !matches!(
+                        attribute,
+                        StreamAttribute::Bool("gen_ai.usage.streamed", _)
+                    ))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                "the non-streamed attributes are the streamed ones minus the marker at {cents}"
+            );
+            assert!(
+                !served
+                    .iter()
+                    .any(|attribute| matches!(attribute, StreamAttribute::Bool(_, _))),
+                "a non-streamed span must not claim to be streamed: {served:?}"
+            );
+        }
     }
 }
