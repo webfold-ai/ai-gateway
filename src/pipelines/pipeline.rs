@@ -18,6 +18,7 @@ use crate::pipelines::tools::tool_routes;
 use crate::providers::provider::get_vendor_name;
 use crate::types::ProviderType;
 
+use crate::hooks::{HookBus, HookSink};
 use crate::{
     ai_models::registry::ModelRegistry,
     config::models::{Pipeline, PluginConfig},
@@ -33,7 +34,6 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use crate::hooks::{HookBus, HookSink};
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 use relayfold::LoadBalance;

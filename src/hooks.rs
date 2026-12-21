@@ -174,7 +174,9 @@ pub enum HookSink {
     /// Placeholder. Treats writes as `eprintln!` debug-log lines.
     /// See `conduit/src/hcom.rs` for the disable reason and the TODO
     /// pointing at the drift fix.
-    Lorelake(/* TODO(conduit/hcom): enable once iotadb drift is fixed */ ()),
+    Lorelake(
+        /* TODO(conduit/hcom): enable once iotadb drift is fixed */ (),
+    ),
     /// Discards all writes. Used in tests that assert hook behavior
     /// independently from sink behavior.
     BlackHole,
