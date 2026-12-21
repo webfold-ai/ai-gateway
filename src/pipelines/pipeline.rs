@@ -33,7 +33,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use conduit::hooks::{HookBus, HookSink};
+use crate::hooks::{HookBus, HookSink};
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 use relayfold::LoadBalance;

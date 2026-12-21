@@ -22,7 +22,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use conduit::hooks::HookBus;
+use crate::hooks::HookBus;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;

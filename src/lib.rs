@@ -6,6 +6,12 @@ pub mod ai_models;
 pub mod auth;
 pub mod config;
 pub mod dialkey_publish;
+// The hooks surface, vendored from `telos` `conduit/src/hooks` at tag v0.2.0 (the conduit
+// repository was consolidated into telos, Orca item 228). The `examples` submodule is
+// omitted: it is edition-2021 test code that calls `std::env::set_var`, which is unsafe in
+// this crate's edition 2024. Nothing in the gateway uses it. `ensure_parent` is the one
+// clippy fix (a collapsed `if`), so clippy -D warnings stays green.
+pub mod hooks;
 pub mod management;
 pub mod models;
 pub mod openapi;
