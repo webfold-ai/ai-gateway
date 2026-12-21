@@ -58,10 +58,10 @@ One immutable event per request, `RatedUsageEvent`:
 | field | meaning |
 |---|---|
 | `schema` | `webfold.usage.v1` |
-| `request_id` | the idempotency key, minted once at admission (UUID) |
+| `request_id` | the idempotency key: `tenant:id`, where `id` is the caller's `x-request-id` or a gateway-minted id (see below) |
 | `tenant` | the authenticated tenant |
 | `key` | the calling key / lane (`x-webfold-lane`), when carried |
-| `meter` | `llm.tokens` - the meter the saas-api already records a gateway call under |
+| `meter` | `llm.tokens` for a measured event; `llm.tokens.estimated` for an estimate (a separate meter the settlement never reads) |
 | `model` | the served name the gateway routed to |
 | `provider` | the provider that served it |
 | `tokens_input` / `tokens_output` / `tokens_cached` | token classes; `cached` is a subset of input |
@@ -100,25 +100,52 @@ and never a second charge.
 
 ## Delivery, identity and durability
 
-* **One owner per call (the ownership rule).** The saas-api's gateway proxy
-  (`webfold-saas-api`'s `src/ai_gateway.rs`) already records a gateway call as the `llm.tokens`
-  meter after the call returns. A call that comes through it carries the `x-ptyktos-member`
-  header it sets; the gateway records that call with `billing_owned: true` and does **not** post
-  it to the meter store. A call made directly to the gateway has no such header and is posted.
-  The rule is on the event, so the record says who owns the charge.
-* **The idempotency key is the caller's identity, not a fresh UUID.** The gateway honours
-  `x-request-id`: the key is `<tenant>:<x-request-id>` (tenant-scoped so tenants cannot
-  collide), and only a caller that sends no id gets a generated UUID. A retry that repeats the
-  header is the same event and charges once.
-* **Delivery has an outbox, not a log line.** A failed post is counted
-  (`ptyktos_gateway_usage_delivery_failures_total`), kept in a bounded outbox
-  (`ptyktos_gateway_usage_outbox_pending`; the overflow is counted in
-  `ptyktos_gateway_usage_events_dropped_total`, never silent) and retried by
-  `UsageRecorder::retry_pending`.
-* **The fold survives a restart through a durable local copy.** With `USAGE_EVENT_LOG` set,
-  `UsageEventLog` appends each event as one JSON line and `fsync`s it before returning, and a
-  reopened log reads them back - the fold is recomputed from that copy. OpenMeter remains the
-  billing record; the local copy is what makes the projection recomputable without it.
+* **One producer, one consumer.** The gateway posts the rated usage event for **every call it
+  serves** - it is the single producer of `llm.tokens` for gateway traffic. The consumer is the
+  saas-api settlement path (the item 203 / 367 code: `src/billing/settlement.rs` reads the meter
+  totals per tenant / period / meter and posts one reference-keyed debit). A caller header is
+  never a billing marker: the earlier `x-ptyktos-member` rule was wrong in both directions (an
+  unauthenticated caller could suppress its own event, and the saas-api's `judge_completion`
+  sends the header without recording `llm.tokens`).
+  **The saas-api half (a second PR, `webfold-ai/saas-api`):** `src/ai_gateway.rs` stops
+  recording `llm.tokens` after a gateway-routed call (the record at the `chat_completions`
+  return), so the gateway's event is the only record, and the settlement path prices it from
+  OpenMeter as it already does. Until that PR lands, the saas-api keeps its own record and the
+  gateway's event is a second source for the same tokens; the double is removed on the saas-api
+  side, never by trusting the caller.
+* **The caller's id is the idempotency key; no id means a fresh one per request.** One
+  request is always one event. When the caller sends `x-request-id` the key is
+  `<tenant>:<x-request-id>` (the gateway echoes it on the response), so a retry of the same
+  request is the same event. When the caller sends none, the gateway mints a fresh id
+  (UUID) per request and echoes it: two identical requests are two events and two charges.
+  Content dedupe is **opt-in only**: with no `x-request-id` and `x-request-id-content: true`,
+  the id is `content-<digest>` where the digest is sha256 over method + route + body, so an
+  identical retry dedupes. Without that header there is no content dedupe.
+* **Delivery is outbox-first and awaited by a flusher.** The durable append happens first, then
+  the event goes to a bounded in-memory working set (1024). A periodic task in the serving
+  process drains it through the sink, awaiting each delivery: a failed delivery is counted
+  (`ptyktos_gateway_usage_delivery_failures_total` - delivery outcomes only, never enqueues),
+  kept in the outbox (`ptyktos_gateway_usage_outbox_pending`) and retried. The bound **spills to
+  the JSONL**, never loses: an entry evicted from memory is still in the durable log
+  (`ptyktos_gateway_usage_events_spilled_total`) and the next flush re-queues it.
+* **The durable JSONL is the outbox's source of truth.** With `USAGE_EVENT_LOG` set, every
+  event is one JSON line, fsynced before returning, and each successful delivery appends its
+  request id to `<log>.delivered` (also fsynced). On start, every entry in the log that is not
+  marked delivered is re-queued and posted once; a re-post is idempotent at OpenMeter by the
+  CloudEvent id + source. A restart during an outage therefore delivers the event instead of
+  leaving it stranded.
+* **Estimated events are delivered for reconciliation on a separate meter.** An estimate is
+  posted as `llm.tokens.estimated` (and carries `estimated: true` in `data`), never as
+  `llm.tokens`: the settlement reads only `llm.tokens`, so an estimate can be inspected and
+  reconciled but can never be billed as measured tokens.
+* **The flusher dies with its router.** The flusher's owner rides the router's extension
+  layer, so a configuration reload - which replaces the router - cancels the old task instead
+  of leaking one per reload.
+* **The buffered body is bounded.** The request body is read only for an opt-in content id,
+  and only up to `max_body_bytes` (the spend-ledger plugin setting, 16 MiB default); a larger
+  body is refused with 413 instead of being held in memory. `deploy/langwatch-386/aigw.yml`
+  and `aigw/aigw-env.template` carry `OPENMETER_URL` and `USAGE_EVENT_LOG` by name (the values
+  come from the service plane).
 
 
 ## Correspondences

@@ -47,6 +47,10 @@ services:
       - CONFIG_FILE_PATH
       - API_KEY_SERVER_SECRET
       - AI_GATEWAY_PLATFORM_TOKEN
+      - OPENMETER_URL
+      - OPENMETER_API_KEY
+      - OPENMETER_SOURCE
+      - USAGE_EVENT_LOG
     ports:
       - "127.0.0.1:38682:3000"
     expose:

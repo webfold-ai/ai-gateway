@@ -64,7 +64,7 @@ const ESTIMATE_CENTS_METRIC: &str = "ptyktos_gateway_spend_estimate_cents";
 const USAGE_DELIVERY_FAILURES_METRIC: &str = "ptyktos_gateway_usage_delivery_failures_total";
 
 /// Metric name for the events the bounded outbox had to drop. Counter - never silent.
-const USAGE_DROPPED_METRIC: &str = "ptyktos_gateway_usage_events_dropped_total";
+const USAGE_SPILLED_METRIC: &str = "ptyktos_gateway_usage_events_spilled_total";
 
 /// Metric name for the events waiting in the outbox for a retry. Gauge.
 const USAGE_OUTBOX_METRIC: &str = "ptyktos_gateway_usage_outbox_pending";
@@ -170,8 +170,10 @@ pub fn record_usage_event(
     served: &str,
     cost_cents: u64,
     estimated: bool,
+    streamed: bool,
 ) {
     let estimated = if estimated { "true" } else { "false" };
+    let streamed = if streamed { "true" } else { "false" };
     add_counter(
         registry,
         USAGE_EVENTS_METRIC,
@@ -190,7 +192,7 @@ pub fn record_usage_event(
             ("tenant", tenant),
             ("lane", lane.unwrap_or("")),
             ("model", served),
-            ("streamed", "true"),
+            ("streamed", streamed),
             ("estimated", estimated),
         ],
         cost_cents,
@@ -217,21 +219,22 @@ pub fn record_estimate_cents(
         .set(estimate_cents as f64);
 }
 
-/// Record the delivery state after one appended event: a failure is a counter, a drop is a
-/// counter, and the outbox depth is a gauge, so a lost delivery is visible rather than a log line.
+/// Record the delivery state after one appended event: a FAILED DELIVERY is a counter, a spill
+/// is a counter, and the outbox depth is a gauge, so a lost delivery is visible rather than a
+/// log line. `failed` is a delivery outcome, never an enqueue.
 pub fn record_usage_delivery(
     registry: &Arc<Registry>,
-    queued: bool,
-    dropped: bool,
+    failed: bool,
+    spilled: bool,
     outbox_len: usize,
 ) {
-    if queued {
+    if failed {
         registry
             .counter_with(USAGE_DELIVERY_FAILURES_METRIC, &[])
             .inc();
     }
-    if dropped {
-        registry.counter_with(USAGE_DROPPED_METRIC, &[]).inc();
+    if spilled {
+        registry.counter_with(USAGE_SPILLED_METRIC, &[]).inc();
     }
     registry
         .gauge_with(USAGE_OUTBOX_METRIC, &[])

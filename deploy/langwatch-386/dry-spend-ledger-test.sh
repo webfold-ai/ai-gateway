@@ -343,7 +343,8 @@ call_gateway() {
     local label=$1 content=$2 rid=$3 member=$4 max=$5
     local args=(-sS -o "$BASE/$label.txt" --max-time "$max"
         -H "Authorization: Bearer $TOKEN" -H "x-webfold-tenant: $TENANT"
-        -H "x-request-id: $rid" -H 'content-type: application/json')
+        -H 'content-type: application/json')
+    if [ "$rid" != "-" ]; then args+=(-H "x-request-id: $rid"); fi
     if [ "$member" != "-" ]; then args+=(-H "x-ptyktos-member: $member"); fi
     curl "${args[@]}" \
         -d "{\"model\":\"$UPSTREAM_KEY\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}]}" \
@@ -358,25 +359,27 @@ read_json() {
         "http://127.0.0.1:$GW_PORT/api/v1/$2" || note "read $2 failed"
 }
 
-# The six review shapes, in order:
-#   usage + retry (same x-request-id)  -> G4: one event, one charge
-#   no usage chunk                    -> G5: labelled estimate, never a charge
-#   billing-stack-owned call          -> G1: recorded, not posted
-#   client disconnect mid-stream      -> G2: an event appended, the estimate cleared
+# The review shapes, in order:
+#   usage + retry (same x-request-id)  -> one event, one charge
+#   no usage chunk                    -> a labelled estimate, never a charge
+#   two identical calls with NO id    -> two events, two charges (never content dedupe)
+#   client disconnect mid-stream      -> an event appended, the estimate cleared
 call_gateway usage-1 "usage" dry-A - 20
 sleep 1
 call_gateway usage-retry "usage" dry-A - 20
 sleep 1
 call_gateway no-usage "no-usage" dry-B - 20
 sleep 1
-call_gateway owned "usage" dry-C dry-member 20
+call_gateway no-id-1 "usage" - - 20
+sleep 1
+call_gateway no-id-2 "usage" - - 20
 sleep 2
 read_json "$BASE/spend-after.json" spend
 read_json "$BASE/estimates-after.json" spend/estimates
 
-call_gateway disconnect "slow" dry-D - 2 &
+call_gateway disconnect "slow" dry-D - 6 &
 DISCONNECT_PID=$!
-sleep 1
+sleep 3
 read_json "$BASE/estimates-mid.json" spend/estimates
 wait "$DISCONNECT_PID" 2>/dev/null
 sleep 2
@@ -384,7 +387,11 @@ read_json "$BASE/spend-final.json" spend
 read_json "$BASE/estimates-final.json" spend/estimates
 
 note "waiting for the batch span exporter and the sink deliveries"
-sleep 12
+for _ in $(seq 1 30); do
+    [ "$(wc -l <"$BASE/openmeter-events.jsonl")" -ge 5 ] && break
+    sleep 2
+done
+sleep 2
 docker stop aigw-spend-dry >/dev/null 2>&1
 sleep 2
 
@@ -426,38 +433,46 @@ after = json.load(open(sys.argv[1]))
 final = json.load(open(sys.argv[2]))
 mid = json.load(open(sys.argv[3]))
 end = json.load(open(sys.argv[4]))
-delivered = [line for line in open(sys.argv[5]) if line.strip()]
+delivered = [json.loads(line) for line in open(sys.argv[5]) if line.strip()]
+measured = [e for e in delivered if e.get("type") == "llm.tokens"]
+estimated = [e for e in delivered if e.get("type") == "llm.tokens.estimated"]
 failures = []
 a = after[0] if after else {}
 f = final[0] if final else {}
 if not after:
-    failures.append("no /spend row after the first four calls")
+    failures.append("no /spend row after the first calls")
 else:
-    if a.get("events") != 3:
-        failures.append("G4/G1/G5: events %s != 3 (the retry must not append; the no-usage and owned calls each do)" % a.get("events"))
-    if a.get("cost_cents") != 2:
-        failures.append("G5: cost_cents %s != 2 (the usage call + the owned call; the estimate is never charged)" % a.get("cost_cents"))
+    if a.get("events") != 4:
+        failures.append("events %s != 4 (the retry must not append; no-usage and the two no-id calls do)" % a.get("events"))
+    if a.get("cost_cents") != 3:
+        failures.append("cost_cents %s != 3 (three measured calls; the estimate is never charged)" % a.get("cost_cents"))
     if a.get("estimated_events") != 1:
-        failures.append("G5: estimated_events %s != 1" % a.get("estimated_events"))
+        failures.append("estimated_events %s != 1" % a.get("estimated_events"))
     if not (a.get("estimated_cents") or 0) > 0:
-        failures.append("G5: the no-usage call is not labelled")
-if len(delivered) != 1:
-    failures.append("G1/G3: %d events delivered to the meter store, expected 1 (the direct usage call only)" % len(delivered))
+        failures.append("the no-usage call is not labelled")
+if len(measured) != 3:
+    failures.append("delivered llm.tokens %d != 3 (the two identical no-id calls are two requests)" % len(measured))
+if len(estimated) != 2:
+    failures.append("delivered llm.tokens.estimated %d != 2 (no-usage + disconnect)" % len(estimated))
+if any(e.get("data", {}).get("estimated") is not True for e in estimated):
+    failures.append("an estimate on the estimate meter is not labelled estimated")
+if any(e.get("data", {}).get("estimated") for e in measured):
+    failures.append("an estimate reached the settlement meter")
 if not final:
     failures.append("no /spend row at the end")
 else:
-    if f.get("events") != 4:
-        failures.append("G2: events %s != 4 (the disconnect appends)" % f.get("events"))
+    if f.get("events") != 5:
+        failures.append("events %s != 5 (the disconnect appends)" % f.get("events"))
     if f.get("estimated_events") != 2:
-        failures.append("G2: estimated_events %s != 2" % f.get("estimated_events"))
+        failures.append("estimated_events %s != 2" % f.get("estimated_events"))
 if not mid:
-    failures.append("G6: no estimate row while the stream was open")
+    failures.append("no estimate row while the stream was open")
 if any(not e.get("estimated") for e in mid):
-    failures.append("G6: an estimate row is not labelled estimated")
+    failures.append("an estimate row is not labelled estimated")
 if end:
-    failures.append("G2: the estimate projection is not empty after the disconnect: %s" % end)
+    failures.append("the estimate projection is not empty after the disconnect: %s" % end)
 if failures:
     print("FAIL: " + "; ".join(failures))
     sys.exit(1)
-print("PASS: six shapes - retry deduped, estimate uncharged and labelled, owned call not posted, disconnect finalized")
+print("PASS: shapes - retry deduped, no-id requests distinct, estimate delivered separately and uncharged, disconnect finalized")
 PY

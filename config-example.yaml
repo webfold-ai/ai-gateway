@@ -116,6 +116,7 @@ pipelines:
       #     currency: USD
       #     window_seconds: 86400          # budget window; omit or 0 to never reset
       #     open_mode: false               # LOCAL DEV ONLY: admit requests that carry no tenant
+      #     max_body_bytes: 16777216       # bound on a buffered body (opt-in content id only)
 
   # Pipeline for text completions
   - name: completions

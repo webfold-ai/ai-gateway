@@ -233,6 +233,35 @@ impl OtelTracer {
         ));
     }
 
+    /// Record an event whose cost is an explicit UNKNOWN on the span: its identity and the
+    /// estimate label, never a cost attribute. A ledger normaliser that reads `cost_usd`
+    /// without checking the label must not see a charge that never happened.
+    pub fn record_estimated_event(
+        &mut self,
+        event: &crate::pipelines::usage_events::RatedUsageEvent,
+    ) {
+        self.span
+            .set_attribute(KeyValue::new("webfold.tenant", event.tenant.clone()));
+        if let Some(lane) = &event.key {
+            self.span
+                .set_attribute(KeyValue::new("webfold.lane", lane.clone()));
+        }
+        self.span.set_attribute(KeyValue::new(
+            "webfold.request_id",
+            event.request_id.clone(),
+        ));
+        self.span.set_attribute(KeyValue::new(
+            "webfold.price_version",
+            event.price_version.clone(),
+        ));
+        self.span
+            .set_attribute(KeyValue::new("gen_ai.usage.estimated", true));
+        self.span.set_attribute(KeyValue::new(
+            "gen_ai.usage.cached_tokens",
+            i64::from(event.tokens_cached),
+        ));
+    }
+
     pub fn log_success<T: RecordSpan>(&mut self, response: &T) {
         response.record_span(&mut self.span);
         self.span.set_status(Status::Ok);

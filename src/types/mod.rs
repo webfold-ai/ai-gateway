@@ -20,6 +20,12 @@ fn default_cost_currency() -> String {
     "USD".to_string()
 }
 
+/// The default bound on a request body the spend meter will buffer (only for an opt-in
+/// content id). 16 MiB: a chat request is far below it, and an upload never is held unbounded.
+fn default_spend_max_body_bytes() -> usize {
+    16 * 1024 * 1024
+}
+
 /// Enum representing the type of LLM provider.
 #[derive(Serialize, Deserialize, Debug, ToSchema, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -224,6 +230,10 @@ pub enum PluginConfig {
         /// bypasses a counted tenant's ceiling; leave it off in any deployment with auth.
         #[serde(default)]
         open_mode: bool,
+        /// The largest request body the meter buffers, and only when the caller opted into
+        /// content dedupe (`x-request-id-content: true` with no `x-request-id`).
+        #[serde(default = "default_spend_max_body_bytes")]
+        max_body_bytes: usize,
     },
 }
 
