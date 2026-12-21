@@ -1,0 +1,39 @@
+# aigw/aigw.env - NAMES ONLY. This file is a checklist, never a value store.
+#
+# The real aigw.env lives on the host (0600) and is never committed. Fill every
+# name below there. A name with no value is a startup error, never an empty value.
+#
+# Values are carried by script, not by an owner ask: `docker inspect` of the
+# running container straight into a 0600 env file, consumed with --env-file and
+# removed afterwards (see the item 715 redeploy receipts). If a variable the new
+# revision needs is genuinely absent everywhere, report it by NAME.
+
+# --- the gateway process
+PORT
+CONFIG_FILE_PATH
+API_KEY_SERVER_SECRET
+AI_GATEWAY_PLATFORM_TOKEN
+
+# --- the upstream the gateway routes to (the mock in this stack)
+MOCK_UPSTREAM_KEY
+AIGW_UPSTREAM_KEY
+AIGW_UPSTREAM_BASE_URL
+
+# --- the served model (an arbitrary routing key; the upstream is a mock)
+AIGW_MODEL_KEY
+
+# --- OTLP tracing: where spans go (the langwatch collector) and its key
+AIGW_TRACE_ENDPOINT
+AIGW_TRACE_API_KEY
+
+# --- the spend ledger (see aigw/config.yaml)
+AIGW_SPEND_LIMIT_CENTS
+AIGW_TENANT_ID
+AIGW_TENANT_SPEND_LIMIT_CENTS
+AIGW_COST_CENTS_PER_1K_TOKENS
+AIGW_COST_CURRENCY
+AIGW_SPEND_WINDOW_SECONDS
+AIGW_KEY_DIGEST_HEX
+
+# --- image defaults, not deployment values (do not set them in the env file)
+# PATH  SSL_CERT_FILE

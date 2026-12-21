@@ -1,0 +1,57 @@
+# ai-gateway serving config for langwatch-386 - a TEMPLATE.
+#
+# Every credential and every deployment-specific value is a dollar-brace
+# placeholder the gateway substitutes from the environment at load time
+# (src/config/lib.rs::substitute_env_vars; a missing variable is a startup error,
+# never an empty value). The names are listed in aigw/aigw-env.template. The real
+# file lives in the deployment directory (0644, the
+# container runs as uid 65532) and is never committed.
+#
+# The spend-ledger plugin is the meter this config adds to the serving pipeline: it
+# enforces the per-tenant (and per-lane) ceiling before the upstream call, charges the
+# real token usage (streamed chunks included), exposes the caller's own rows at
+# GET /api/v1/spend, and puts the charged cents on the span as
+# gen_ai.usage.cost_estimate_cents plus gen_ai.usage.cost_usd (one conversion from the
+# same cents - the attribute the trace ledger normaliser reads).
+
+general:
+  trace_content_enabled: false
+
+providers:
+  - key: aigw-mock
+    type: openai
+    api_key: ${AIGW_UPSTREAM_KEY}
+    base_url: ${AIGW_UPSTREAM_BASE_URL}
+
+models:
+  - key: ${AIGW_MODEL_KEY}
+    type: ${AIGW_MODEL_KEY}
+    provider: aigw-mock
+
+pipelines:
+  - name: default
+    type: chat
+    plugins:
+      - tracing:
+          endpoint: ${AIGW_TRACE_ENDPOINT}
+          api_key: ${AIGW_TRACE_API_KEY}
+      - model-router:
+          models:
+            - ${AIGW_MODEL_KEY}
+      # Per-tenant / per-lane budget gate and spend meter.
+      # limit_cents is the ceiling for a tenant with no override; 0 is fail-closed.
+      # cost_cents_per_1k_tokens is the operator-set price (no pricing table is invented).
+      # window_seconds 0 never resets; open_mode is local dev only.
+      - spend-ledger:
+          limit_cents: ${AIGW_SPEND_LIMIT_CENTS}
+          tenant_limits:
+            ${AIGW_TENANT_ID}: ${AIGW_TENANT_SPEND_LIMIT_CENTS}
+          cost_cents_per_1k_tokens: ${AIGW_COST_CENTS_PER_1K_TOKENS}
+          currency: ${AIGW_COST_CURRENCY}
+          window_seconds: ${AIGW_SPEND_WINDOW_SECONDS}
+
+# The key table holds only HMAC digests (API_KEY_SERVER_SECRET is the HMAC key):
+# a raw key is resolved to its tenant out of band and only the digest is written.
+api_keys:
+  - tenant_id: ${AIGW_TENANT_ID}
+    key_digest_hex: ${AIGW_KEY_DIGEST_HEX}

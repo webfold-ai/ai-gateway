@@ -1,0 +1,147 @@
+# langwatch-386 - the main stack on the build box.
+#
+# Re-created from the running and stopped containers (docker inspect reads a stopped
+# container too: image, entrypoint, command, user, workdir, stop_signal, ports, mounts,
+# volumes, networks, healthchecks, restart policy, depends_on) after the original host
+# files were lost. The values are the facts the containers carry; no credential is
+# written here. Every deployment value is carried by NAME from the env file (see
+# src-env.template) - never a value in this file.
+#
+# The aigw and aigw-mock services live in aigw.yml (its own compose file and its own
+# env file), the same split the running containers' labels name:
+#   compose.yml  project langwatch-386, environment file src/.env
+#   aigw.yml     project langwatch-386, environment file aigw/aigw.env
+#
+# Apply and rollback: see README.md. A plain `compose up` recreates every changed
+# service, not just one.
+
+name: langwatch-386
+
+services:
+  app:
+    image: langwatch/langwatch:latest
+    entrypoint: ["docker-entrypoint.sh"]
+    command: ["/app/start.sh"]
+    working_dir: /app
+    env_file: [src/.env]
+    ports:
+      - "38600:5560"
+    volumes:
+      - stored-objects:/var/lib/langwatch/objects
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # The stored healthcheck is the literal ${...} expression, not a resolved number:
+    # $$ keeps it literal through compose interpolation.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'curl -fsS -o /dev/null "http://127.0.0.1:$${API_PORT:-$${PORT:-5560}}/api/health"    || curl -fsS -o /dev/null "http://127.0.0.1:$${WORKER_METRICS_PORT:-2999}/healthz"'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2400s
+    restart: unless-stopped
+
+  workers:
+    image: langwatch/langwatch:latest
+    entrypoint: ["docker-entrypoint.sh"]
+    command: ["pnpm", "run", "start"]
+    working_dir: /app/apps/worker
+    env_file: [src/.env]
+    volumes:
+      - stored-objects:/var/lib/langwatch/objects
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'curl -fsS -o /dev/null "http://127.0.0.1:$${API_PORT:-$${PORT:-5560}}/api/health"    || curl -fsS -o /dev/null "http://127.0.0.1:$${WORKER_METRICS_PORT:-2999}/healthz"'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2400s
+    restart: always
+
+  langwatch_nlp:
+    image: langwatch/langwatch_nlp:latest
+    entrypoint: ["/usr/local/bin/service"]
+    command: ["nlpgo"]
+    user: "nonroot:nonroot"
+    working_dir: /
+    env_file: [src/.env]
+    expose:
+      - "5561"
+    restart: always
+
+  langevals:
+    image: langwatch/langevals:latest
+    command: ["python", "-c", "from langevals.server import main; main()"]
+    working_dir: /usr/src/app
+    env_file: [src/.env]
+    restart: always
+
+  postgres:
+    image: postgres:16
+    entrypoint: ["docker-entrypoint.sh"]
+    command: ["postgres"]
+    stop_signal: SIGINT
+    env_file: [src/.env]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prisma -d mydb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: always
+
+  # The redis container is absent from the box today (it was Exited (255) when the
+  # review read it, then removed). These two fields are the review's docker inspect
+  # reading of it, not a guess: RestartPolicy no, healthcheck [CMD, redis-cli, ping].
+  redis:
+    image: redis:alpine
+    env_file: [src/.env]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: "no"
+
+  clickhouse:
+    image: langwatch/clickhouse-serverless:0.4.0
+    entrypoint: ["/usr/bin/tini", "--", "/scripts/entrypoint-wrapper.sh"]
+    command: ["clickhouse-server"]
+    user: "101"
+    env_file: [src/.env]
+    expose:
+      - "8123"
+      - "9000"
+      - "9009"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: always
+
+volumes:
+  clickhouse-data:
+  db-data:
+  redis-data:
+  stored-objects:
