@@ -138,6 +138,22 @@ async fn metrics_is_served_to_a_configured_api_key() {
 }
 
 #[tokio::test]
+async fn configured_key_cannot_claim_another_identity() {
+    for (header, value) in [
+        ("x-webfold-tenant", "tenant-b"),
+        ("x-ptyktos-tenant", TENANT),
+    ] {
+        let response = server()
+            .get("/metrics")
+            .add_header("Authorization", format!("Bearer {API_KEY_RAW}"))
+            .add_header(header, value)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+        assert_no_metrics_leak(&response.text(), "ambiguous identity");
+    }
+}
+
+#[tokio::test]
 async fn health_stays_an_anonymous_operator_surface() {
     let response = server().get("/health").await;
     assert_eq!(response.status_code(), StatusCode::OK);

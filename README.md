@@ -41,27 +41,27 @@ This code began as a copy of the Traceloop Hub gateway (https://github.com/trace
 
 There is no `SECURITY.md` in this repository yet. Report vulnerabilities privately to the repository owners by opening a private security advisory on GitHub or contacting the repository owners directly. Do not publish details before a fix exists.
 
-## Tenant header window (platform-token mode)
+## Tenant identity
 
-The trusted platform proxy presents `AI_GATEWAY_PLATFORM_TOKEN` as the bearer together with a verified tenant header.
+The trusted platform proxy sends its private bearer and exactly one `x-webfold-tenant`.
+Axum and Servelet return 401 for an absent, blank, malformed, repeated or retired tenant field.
+A configured API key still selects its tenant from the key table. A conflicting claim is rejected.
 
-| release | `x-webfold-tenant` | `x-ptyktos-tenant` |
-|---|---|---|
-| 0.10.x and 0.11.x | accepted | accepted, marked deprecated: response header `x-webfold-deprecation` (both gates), plus one warning per process on the servelet gate |
-| 0.12.0 and later | required | refused: 401 with the body `x-ptyktos-tenant was removed in 0.12.0: send x-webfold-tenant`, whatever the new header says |
+### Release check
 
-Both headers sent must name the same tenant; if they differ the request is 401 (never resolved to either). A tenant header that is not
-readable text (not UTF-8 / not visible ASCII), a blank one, an invalid tenant value, or the same header sent twice with different values
-is refused (401), also when the other header is valid. The rule lives in one function (`auth::platform_tenant_at`) used by both gates (the
-axum middleware and the servelet gate); both are tested against the same case table (`auth::tests::GATE_CASES`), once inside the window and
-once after the cutoff.
+`build.rs` reads [the caller inventory](tenant-callers.tsv) on every build. Each row identifies
+a platform caller, route under `/api/v1/`, minimum reviewed version, header and source location.
+Versions refer to the package containing the caller or its deployment definition. For Pi use
+the hub release containing the installed extension. Before 0.12.0 pending deployments are visible
+in the inventory. From 0.12.0, including prereleases, each caller needs a deployed version at or
+above the minimum and the SHA-256 digest of its reviewed migration receipt. Record the installed
+revision, effective configuration and redacted successful and rejected probes in that receipt.
+Reviewers must verify the receipt against the rollout. The build checks its format and presence
+without contacting live systems. Runtime identity checks apply at every version.
 
-**The cutoff is code, not a date in a document.** `auth::old_header_accepted(version)` is true before `OLD_TENANT_HEADER_REMOVED_IN`
-(0.12.0) and false from it (an unreadable version fails closed); `AppState.accept_deprecated_tenant_header` carries the running binary's
-decision to both gates. A `const` assertion in `src/auth.rs` fails the BUILD when this crate's own version (`CARGO_PKG_VERSION`) is at or
-past 0.12.0 while the deprecated-header branch still exists, so the version cannot be bumped without removing the branch. To bump to
-0.12.0: delete `DEPRECATED_TENANT_HEADER`, the old arms of `platform_tenant_at`, the deprecation marker in both gates and
-`GateCase::after_cutoff` (the table then has one expectation), then delete the assertion.
+Run `cargo test -p hub --test tenant_cutoff` for boundary and mutation tests. Coordinate caller
+changes and drain old instances before switching the gateway. Hold a release if any installed
+copy or optional override remains unverified.
 
 ## Build stamp
 

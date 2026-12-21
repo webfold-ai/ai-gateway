@@ -17,9 +17,7 @@
 //!   internal endpoint labels and cross-tenant counters, so it is guarded exactly like `/api/v1`),
 //! * a request under `/api/v1` with no `Bearer` credential is refused with 401,
 //! * the platform proxy's private bearer is accepted only together with a valid
-//!   `x-webfold-tenant` header (the previous name `x-ptyktos-tenant` is accepted through 0.11.x, marked
-//!   by the response header `x-webfold-deprecation` and a once-per-process warning, and refused from
-//!   0.12.0; two headers that disagree, or one that is not readable text, are refused),
+//!   `x-webfold-tenant` header, with no duplicate or retired claims,
 //! * any other credential is looked up in the API-key table, and an unknown key is 401.
 
 use crate::state::AppState;
@@ -32,43 +30,22 @@ enum Admission {
     /// Admitted: the credential is good (or the path needs none). The credential is attached to
     /// the request the way the axum gate attaches it, so a handler that reads it sees the same
     /// tenant on both stacks.
-    ///
-    /// The flag is true when the caller used ONLY the deprecated tenant header: the response then
-    /// carries `x-webfold-deprecation`, the same per-response marker the axum gate sets.
-    Admitted(Option<crate::auth::Credential>, bool),
+    Admitted(Option<crate::auth::Credential>),
     /// Refused, with this status.
     Refused(StatusCode),
-    /// Refused, with this status and a body that names the reason (the removed deprecated header).
-    RefusedWith(StatusCode, &'static str),
 }
 
 /// The bearer token out of a request's `Authorization` header.
 fn bearer_from_headers(req: &Request) -> Option<String> {
-    let value = req.headers().get("authorization")?.to_str().ok()?;
+    let [header] = req.headers().get_all("authorization") else {
+        return None;
+    };
+    let value = header.to_str().ok()?;
     let prefix = "Bearer ";
     if value.len() <= prefix.len() || !value.starts_with(prefix) {
         return None;
     }
     Some(value[prefix.len()..].to_string())
-}
-
-/// One tenant header as the gate saw it: every value sent under that name, so a header that is
-/// present but not UTF-8, or sent twice with different values, is `Invalid`, never `Absent`.
-fn tenant_header<'a>(req: &'a Request, name: &str) -> crate::auth::TenantHeader<'a> {
-    crate::auth::TenantHeader::from_values(req.headers().get_all(name).iter().map(|v| v.to_str()))
-}
-
-/// Warn once per process that a caller still uses the deprecated tenant header (the per-response
-/// marker `x-webfold-deprecation` is set on every such response; this is the operator's log line).
-fn warn_deprecated_tenant_header() {
-    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        tracing::warn!(
-            header = crate::auth::DEPRECATED_TENANT_HEADER,
-            "deprecated tenant header used; send {}",
-            crate::auth::TENANT_HEADER
-        );
-    }
 }
 
 /// Constant-time comparison of two hex strings.
@@ -87,43 +64,39 @@ fn ct_eq_hex(a: &str, b: &str) -> bool {
 fn admit(state: &AppState, req: &Request) -> Admission {
     let path = req.uri().path();
     if !(path.starts_with("/api/v1") || path == "/metrics") {
-        return Admission::Admitted(None, false);
+        return Admission::Admitted(None);
     }
     let Some(raw_key) = bearer_from_headers(req) else {
+        return Admission::Refused(StatusCode::UNAUTHORIZED);
+    };
+    let Ok(claim) = crate::auth::tenant_claim(
+        req.headers()
+            .contains_key(crate::auth::RETIRED_TENANT_HEADER),
+        req.headers()
+            .get_all(crate::auth::TENANT_HEADER)
+            .iter()
+            .map(|v| v.to_str()),
+    ) else {
         return Admission::Refused(StatusCode::UNAUTHORIZED);
     };
     if let Some(expected) = state.platform_token.as_deref()
         && ct_eq_hex(expected, &raw_key)
     {
-        // The trusted platform proxy presents its private bearer WITH a verified tenant
-        // header. Without a valid tenant, the credential is not usable.
-        let new = tenant_header(req, crate::auth::TENANT_HEADER);
-        let old = tenant_header(req, crate::auth::DEPRECATED_TENANT_HEADER);
-        return match crate::auth::platform_tenant_at(new, old, state.accept_deprecated_tenant_header) {
-            crate::auth::PlatformTenant::OldHeaderRemoved => {
-                tracing::warn!(header = crate::auth::DEPRECATED_TENANT_HEADER, "{}", crate::auth::OLD_HEADER_REMOVED_MESSAGE);
-                Admission::RefusedWith(StatusCode::UNAUTHORIZED, crate::auth::OLD_HEADER_REMOVED_MESSAGE)
-            }
-            crate::auth::PlatformTenant::Tenant { tenant, deprecated } => {
-                if deprecated {
-                    warn_deprecated_tenant_header();
-                }
-                Admission::Admitted(
-                    Some(crate::auth::Credential {
-                        tenant_id: tenant,
-                        allowed_models: None,
-                    }),
-                    deprecated,
-                )
-            }
-            _ => Admission::Refused(StatusCode::UNAUTHORIZED),
+        let Some(tenant) = claim else {
+            return Admission::Refused(StatusCode::UNAUTHORIZED);
         };
+        return Admission::Admitted(Some(crate::auth::Credential {
+            tenant_id: tenant.to_owned(),
+            allowed_models: None,
+        }));
     }
     // Any other credential is an API key from the table: the SAME resolution the axum gate
     // does (one HMAC plus one lookup), so the two stacks cannot drift on what a valid key is.
     match state.api_keys.resolve(&raw_key, &state.api_keys_secret) {
-        Some(credential) => Admission::Admitted(Some(credential.clone()), false),
-        None => Admission::Refused(StatusCode::UNAUTHORIZED),
+        Some(credential) if claim.is_none_or(|tenant| tenant == credential.tenant_id) => {
+            Admission::Admitted(Some(credential.clone()))
+        }
+        _ => Admission::Refused(StatusCode::UNAUTHORIZED),
     }
 }
 
@@ -136,23 +109,15 @@ fn auth_layer(state: Arc<AppState>) -> impl Fn(BoxHandler) -> BoxHandler + Send 
             let inner = Arc::clone(&inner);
             Box::pin(async move {
                 match admit(&state, &req) {
-                    Admission::Admitted(credential, deprecated) => {
+                    Admission::Admitted(credential) => {
                         let mut req = req;
                         if let Some(credential) = credential {
                             req.extensions_mut()
                                 .insert(crate::auth::AuthedCredential(credential));
                         }
-                        let mut response = inner(req).await;
-                        if deprecated {
-                            response.headers_mut().insert(
-                                crate::auth::DEPRECATION_HEADER,
-                                crate::auth::DEPRECATION_NOTICE,
-                            );
-                        }
-                        response
+                        inner(req).await
                     }
                     Admission::Refused(status) => Response::new(status, Vec::new()),
-                    Admission::RefusedWith(status, reason) => Response::new(status, reason.as_bytes().to_vec()),
                 }
             })
         });
@@ -166,16 +131,11 @@ mod tests {
     use crate::auth::tests::{GATE_CASES, state_with_platform_token};
     use servelet_core::Method;
 
-    /// The servelet gate, driven through the real layer: the same table the axum gate is tested with
-    /// (`auth::tests::GATE_CASES`), so the transitional rule cannot drift into "accepts anything" on
-    /// one stack only.
+    /// Run the same cases as the Axum gate through the Servelet layer.
     #[tokio::test]
     async fn the_servelet_gate_follows_the_tenant_header_table() {
-        // the same table twice: inside the window (before 0.12.0) and after the cutoff (from 0.12.0)
-        for (accept_old, when) in [(true, "window"), (false, "after the 0.12.0 cutoff")] {
-          for case in GATE_CASES {
-            let expect = if accept_old { case.expect } else { case.after_cutoff() };
-            let state = state_with_platform_token(accept_old);
+        for case in GATE_CASES {
+            let state = state_with_platform_token();
             let inner: BoxHandler = Arc::new(|req: Request| {
                 Box::pin(async move {
                     let tenant = req
@@ -188,39 +148,35 @@ mod tests {
             });
             let handler = auth_layer(state)(inner);
             let mut req = Request::new(Method::GET, "/api/v1/ping".parse().expect("uri"));
-            req.headers_mut().append("authorization", b"Bearer platform-token-for-gate-tests".to_vec());
+            req.headers_mut().append(
+                "authorization",
+                b"Bearer platform-token-for-gate-tests".to_vec(),
+            );
             for (name, value) in case.headers {
                 req.headers_mut().append(*name, value.to_vec());
             }
             let response = handler(req).await;
-            let marker = response.headers().get(crate::auth::DEPRECATION_HEADER).is_some();
-            match expect {
-                Some((tenant, deprecated)) => {
-                    assert_eq!(response.status, StatusCode::OK, "servelet gate ({when}), {}", case.name);
-                    assert_eq!(marker, deprecated, "servelet gate deprecation marker ({when}), {}", case.name);
-                    assert_eq!(response.body.as_slice(), tenant.as_bytes(), "servelet gate tenant ({when}), {}", case.name);
-                }
-                None => {
-                    assert_eq!(response.status, StatusCode::UNAUTHORIZED, "servelet gate ({when}), {}", case.name);
-                    assert!(!marker, "a refused request carries no deprecation marker ({when}), {}", case.name);
-                    // after the cutoff a well-formed old header is refused WITH the named reason
-                    if !accept_old && matches!(case.name, "old header only" | "both agree") {
-                        assert_eq!(response.body.as_slice(), crate::auth::OLD_HEADER_REMOVED_MESSAGE.as_bytes(), "servelet gate names the removal ({when}), {}", case.name);
-                    }
-                }
+            if let Some(tenant) = case.expect {
+                assert_eq!(response.status, StatusCode::OK, "{}", case.name);
+                assert_eq!(response.body.as_slice(), tenant.as_bytes(), "{}", case.name);
+            } else {
+                assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{}", case.name);
             }
-          }
         }
     }
 
-    /// An ordinary API-key request never reads the tenant headers at all.
     #[test]
     fn an_api_key_request_is_not_given_a_tenant_by_a_header() {
-        let state = state_with_platform_token(true);
+        let state = state_with_platform_token();
         let mut req = Request::new(Method::GET, "/api/v1/ping".parse().expect("uri"));
-        req.headers_mut().append("authorization", b"Bearer not-the-platform-token".to_vec());
-        req.headers_mut().append(crate::auth::TENANT_HEADER, b"tenant-a".to_vec());
-        assert!(matches!(admit(&state, &req), Admission::Refused(StatusCode::UNAUTHORIZED)));
+        req.headers_mut()
+            .append("authorization", b"Bearer not-the-platform-token".to_vec());
+        req.headers_mut()
+            .append(crate::auth::TENANT_HEADER, b"tenant-a".to_vec());
+        assert!(matches!(
+            admit(&state, &req),
+            Admission::Refused(StatusCode::UNAUTHORIZED)
+        ));
     }
 }
 

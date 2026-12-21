@@ -1,0 +1,13 @@
+# Caller	Route	Minimum version	Header	Reviewed source	Deployed version	Deployment receipt (SHA-256)
+saas-chat	chat/completions	0.1.0	x-webfold-tenant	webfold-api/src/ai_gateway.rs#completion_request	pending	pending
+saas-repository	chat/completions	0.1.0	x-webfold-tenant	webfold-api/src/data_routes.rs#completion_request	pending	pending
+saas-judge	chat/completions	0.1.0	x-webfold-tenant	webfold-api/src/ai_gateway.rs#judge_completion	pending	pending
+saas-models	models	0.1.0	x-webfold-tenant	webfold-api/src/ai_gateway.rs#models	pending	pending
+saas-llm-slot	models	0.1.0	x-webfold-tenant	webfold-api/src/integrations/slots.rs#llm	pending	pending
+saas-answers	chat/completions	0.1.0	x-webfold-tenant	webfold-api/src/answer_engine.rs#for_account	pending	pending
+pi-provider	chat/completions	0.10.1	x-webfold-tenant	examples/pi-provider.ts#headers	pending	pending
+langwatch-provider	chat/completions	0.1.0	x-webfold-tenant	webfold-api/deploy/stack/langwatch/README.md#ModelProvider	pending	pending
+langevals-bridge	chat/completions	3.2.0	x-webfold-tenant	langevals/langevals/webfold_bridges.py#headers	pending	pending
+langevals-deepeval	chat/completions	3.2.0	x-webfold-tenant	langevals/evaluators/deepeval/langevals_deepeval/_judge.py#extra_headers	pending	pending
+langevals-promptfoo	chat/completions	3.2.0	x-webfold-tenant	langevals/evaluators/promptfoo/langevals_promptfoo/_judge.py#extra_headers	pending	pending
+langevals-ndjson	chat/completions	3.2.0	x-webfold-tenant	langevals/langevals/webfold_eval_suites/ndjson.py#judge_headers	pending	pending

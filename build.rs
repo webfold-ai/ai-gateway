@@ -9,6 +9,7 @@
 //!
 //! A dirty tree is reported as `uncommitted tree`, never as the bare commit.
 
+mod tenant_cutoff;
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
@@ -21,6 +22,9 @@ fn is_sha(s: &str) -> bool {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=tenant-callers.tsv");
+    tenant_cutoff::check(env!("CARGO_PKG_VERSION"), tenant_cutoff::INVENTORY)
+        .expect("tenant caller release gate");
     println!("cargo:rerun-if-env-changed=HUB_GIT_SHA");
     println!("cargo:rerun-if-env-changed=HUB_GIT_DIRTY");
     // Re-evaluate the stamp on EVERY build. Watching only .git/HEAD and .git/index left a stale "clean" stamp behind when a tracked
