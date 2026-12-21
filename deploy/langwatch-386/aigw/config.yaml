@@ -4,7 +4,7 @@
 # placeholder the gateway substitutes from the environment at load time
 # (src/config/lib.rs::substitute_env_vars; a missing variable is a startup error,
 # never an empty value). The names are listed in aigw/aigw-env.template. The real
-# file lives at /home/ctown-admin/factory/langwatch-386/aigw/config.yaml (0644, the
+# file lives in the deployment directory (0644, the
 # container runs as uid 65532) and is never committed.
 #
 # The spend-ledger plugin is the meter this config adds to the serving pipeline: it

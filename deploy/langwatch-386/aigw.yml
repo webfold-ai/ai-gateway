@@ -1,7 +1,7 @@
-# langwatch-386 - the aigw half of the stack on the build box (10.0.63.10).
+# langwatch-386 - the aigw half of the stack on the build box.
 #
 # Re-created from the running containers (docker inspect) after the original host
-# file /home/ctown-admin/factory/langwatch-386/aigw.yml was lost. The containers'
+# file aigw.yml in the deployment directory was lost. The containers'
 # compose labels name this file as their project config file and
 # aigw/aigw.env as their environment file.
 #
