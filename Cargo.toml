@@ -125,9 +125,9 @@ sentryfold = { git = "https://github.com/webfold-ai/terredactal", rev = "b9ec640
 # features off because the detector pass needs no ONNX/NER runtime.
 pii-core = { git = "https://github.com/webfold-ai/terredactal", rev = "b9ec6403f0b2a8a18a170f82af8bee12bfb35b55", package = "pii-core", default-features = false }
 
-# Ptyktos/conduit: resource/context aggregation middleware (MCP client + federation, the hooks surface used by
-# pipelines::tools::federation::call_federated_with_hooks).
-conduit = { git = "https://github.com/Ptyktos/conduit" }
+# conduit is now a feature of telos (webfold-ai/telos, `conduit/`). The hooks surface the
+# gateway uses is vendored byte-identically in `src/hooks.rs` from tag v0.2.0; the rest of
+# conduit (the artifact server) is not built here.
 
 [lib]
 name = "hub_lib"

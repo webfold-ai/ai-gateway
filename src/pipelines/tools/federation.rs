@@ -31,8 +31,8 @@
 //! conduit propagate here without a hand-port.
 
 use super::client::{McpError, McpStdioClient, McpTool};
+use crate::hooks::{HookBus, dispatch_federated_with_hooks};
 use apeiron::map::hashtrinity::Table;
-use conduit::hooks::{HookBus, dispatch_federated_with_hooks};
 use serde_json::Value;
 use std::sync::Arc;
 

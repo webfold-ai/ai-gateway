@@ -1,0 +1,6 @@
+# The provenance of src/hooks.rs.
+# Source: webfold-ai/telos, tag v0.2.0, path conduit/src/hooks.rs.
+# The first digest is the upstream file at that tag; the second is the copy
+# in this tree. scripts/check-hooks-provenance.sh checks the copy against it.
+e39762b11fee9f02abdcc6844a6b608ae4029da863d50d9da904c234d5b6fd8a  upstream/conduit/src/hooks.rs
+0f06a50ea3fc79be7304d51ed4d0d0cba549aa5fd81479077473bc29996574b1  src/hooks.rs

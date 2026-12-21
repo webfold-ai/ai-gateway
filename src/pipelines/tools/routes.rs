@@ -13,6 +13,7 @@
 use super::federation::{
     CatalogEntry, McpConfig, McpLocalConfig, Upstream, build_catalog, call_federated_with_hooks,
 };
+use crate::hooks::HookBus;
 use crate::types::ToolServerConfig;
 use apeiron::map::hashtrinity::Table;
 use axum::{
@@ -22,7 +23,6 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use conduit::hooks::HookBus;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
