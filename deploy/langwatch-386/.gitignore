@@ -1,0 +1,5 @@
+# The gateway serving config here is the deployment TEMPLATE (credentials are
+# dollar-brace env names, never a value): it belongs in the repo even though a
+# local config.yaml does not. The root .gitignore ignores config.yaml; this
+# re-includes only this one.
+!aigw/config.yaml

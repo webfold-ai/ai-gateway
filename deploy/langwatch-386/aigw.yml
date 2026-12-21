@@ -1,0 +1,64 @@
+# langwatch-386 - the aigw half of the stack on the build box (10.0.63.10).
+#
+# Re-created from the running containers (docker inspect) after the original host
+# file /home/ctown-admin/factory/langwatch-386/aigw.yml was lost. The containers'
+# compose labels name this file as their project config file and
+# aigw/aigw.env as their environment file.
+#
+# Env is carried by NAME only: env_file loads aigw/aigw.env (never committed; see
+# aigw/aigw-env.template) and the `environment:` entries below are bare names, so the
+# value comes from that file or the caller's shell - never from this file. The config
+# bind-mount is aigw/config.yaml, whose credentials are ${...} names substituted by the
+# gateway at load time (see aigw/config.yaml).
+#
+# Run from this directory, after the main stack has created the network:
+#   docker compose -f aigw.yml --env-file aigw/aigw.env up -d
+#
+# STATE: the serving aigw container was last replaced by the item 715 redeploy script
+# (docker run, receipts in ~/.cache/item715-redeploy/), so `compose up` here would
+# RECREATE it. Prefer the script for a running deployment; this file is the recovered
+# recipe and the source of truth for a clean rebuild.
+
+name: langwatch-386
+
+services:
+  aigw-mock:
+    image: ${AIGW_MOCK_IMAGE:-wf-aigw-mock:mock}
+    entrypoint: ["/usr/local/bin/mock-upstream"]
+    user: "65532:65532"
+    working_dir: /home/nonroot
+    env_file: [aigw/aigw.env]
+    environment:
+      - MOCK_UPSTREAM_KEY
+    ports:
+      - "127.0.0.1:38681:8081"
+    expose:
+      - "8081"
+    restart: unless-stopped
+
+  aigw:
+    image: ${AIGW_IMAGE:-wf-aigw:main-edd226d}
+    entrypoint: ["/usr/local/bin/hub"]
+    user: "65532:65532"
+    working_dir: /home/nonroot
+    env_file: [aigw/aigw.env]
+    environment:
+      - PORT
+      - CONFIG_FILE_PATH
+      - API_KEY_SERVER_SECRET
+      - AI_GATEWAY_PLATFORM_TOKEN
+    ports:
+      - "127.0.0.1:38682:3000"
+    expose:
+      - "3000"
+    volumes:
+      - ./aigw/config.yaml:/config/config.yaml:ro
+    depends_on:
+      aigw-mock:
+        condition: service_started
+    restart: unless-stopped
+
+networks:
+  default:
+    name: langwatch-386_default
+    external: true
