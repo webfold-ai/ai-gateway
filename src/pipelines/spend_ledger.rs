@@ -204,12 +204,29 @@ impl StreamMeter {
         }
     }
 
-    /// Put the meter's count on the span and charge the delta. `Err` means the ceiling was
-    /// crossed: the tokens are already counted in metrics, the admitted spend is charged, and
-    /// the caller must cut the stream with the typed refusal.
+    /// Put the meter's count on the span and reconcile the ledger with it. `Err` means the
+    /// ceiling was crossed: the tokens are already counted in metrics, the admitted spend is
+    /// charged, and the caller must cut the stream with the typed refusal.
     pub fn settle(&mut self, tracer: &mut OtelTracer) -> Result<(), BudgetRefusal> {
         let usage = self.usage();
         tracer.set_usage(usage.clone());
+        let result = self.reconcile(&usage);
+        tracer.record_stream_attributes(
+            self.spend.id.tenant(),
+            self.spend.id.lane(),
+            self.charged_cents,
+        );
+        result
+    }
+
+    /// Reconcile the ledger with one observation of the stream. The prompt fallback charged
+    /// before the provider's usage chunk is an ESTIMATE; once the usage chunk arrives it is
+    /// superseded. A higher authoritative cost charges the difference; a lower one is given
+    /// back as a correction entry (a reversing entry, never a silent overwrite and never a
+    /// second charge), so `charged_cents` equals the authoritative cost once known. The
+    /// estimate and the authoritative figure meet in this one meter: same request, same
+    /// span, same ledger key.
+    fn reconcile(&mut self, usage: &Usage) -> Result<(), BudgetRefusal> {
         let prompt = usage.prompt_tokens;
         let completion = usage.completion_tokens;
 
@@ -229,8 +246,8 @@ impl StreamMeter {
 
         let total = u64::from(prompt).saturating_add(u64::from(completion));
         let cost_total = self.spend.budget.config().cost_for_tokens(total);
-        let delta_cost = cost_total.saturating_sub(self.charged_cents);
-        if delta_cost > 0 {
+        if cost_total > self.charged_cents {
+            let delta_cost = cost_total - self.charged_cents;
             match self.spend.budget.charge(&self.spend.id, delta_cost) {
                 Ok(()) => {
                     self.charged_cents = cost_total;
@@ -250,20 +267,22 @@ impl StreamMeter {
                         self.spend.id.lane(),
                         &self.served,
                     );
-                    tracer.record_stream_attributes(
-                        self.spend.id.tenant(),
-                        self.spend.id.lane(),
-                        self.charged_cents,
-                    );
                     return Err(refusal);
                 }
             }
+        } else if cost_total < self.charged_cents {
+            let refund = self.charged_cents - cost_total;
+            self.spend.budget.correct(&self.spend.id, refund);
+            self.charged_cents = cost_total;
+            app_metrics::record_spend_correction(
+                &self.spend.metrics,
+                self.spend.id.tenant(),
+                self.spend.id.lane(),
+                &self.served,
+                refund,
+                true,
+            );
         }
-        tracer.record_stream_attributes(
-            self.spend.id.tenant(),
-            self.spend.id.lane(),
-            self.charged_cents,
-        );
         Ok(())
     }
 
@@ -531,6 +550,29 @@ mod tests {
         }
     }
 
+    /// One cent per token, a ceiling far above the test's spend, and the request's own
+    /// prompt estimate - the shape the dry instance had (a price and a fallback).
+    fn stream_spend_with_fallback(fallback: u32) -> StreamSpend {
+        let ledger = ledger(1000, 1000);
+        StreamSpend {
+            id: BudgetId::new("acme", None),
+            budget: ledger.budget().clone(),
+            metrics: Arc::new(Registry::new()),
+            prompt_tokens_fallback: fallback,
+        }
+    }
+
+    fn usage_chunk(total: u32) -> ChatCompletionChunk {
+        let mut usage_chunk = chunk("");
+        usage_chunk.usage = Some(Usage {
+            prompt_tokens: total / 2,
+            completion_tokens: total - total / 2,
+            total_tokens: total,
+            ..Default::default()
+        });
+        usage_chunk
+    }
+
     #[test]
     fn the_meter_counts_the_raw_fallback_not_the_windowed_text() {
         let mut meter = StreamMeter::new(stream_spend());
@@ -558,5 +600,70 @@ mod tests {
         assert_eq!(meter.usage().completion_tokens, 3);
         assert_eq!(meter.usage().total_tokens, 10);
         assert!(meter.saw_usage);
+    }
+
+    // ── Item 739: the estimate is superseded by the authoritative cost ──
+
+    #[test]
+    fn a_lower_authoritative_cost_supersedes_the_fallback_estimate() {
+        let mut meter = StreamMeter::new(stream_spend_with_fallback(8));
+        meter.observe(&chunk("abcd")); // no usage yet: prompt fallback 8 + 1 completion token
+        let estimate = meter.usage();
+        assert_eq!(estimate.total_tokens, 9);
+        meter.reconcile(&estimate).expect("within budget");
+        assert_eq!(meter.charged_cents, 9, "the estimate is charged first");
+
+        meter.observe(&usage_chunk(3)); // authoritative: 3 tokens at 1 cent each
+        let authoritative = meter.usage();
+        meter.reconcile(&authoritative).expect("within budget");
+
+        let row = meter.spend.budget.snapshot(&meter.spend.id).expect("row");
+        assert_eq!(meter.charged_cents, 3);
+        assert_eq!(
+            row.spent_cents, 3,
+            "the ledger sums to the authoritative charge, not the estimate plus it"
+        );
+        assert_eq!(
+            row.corrected_cents, 6,
+            "the estimate is reversed by an entry, never overwritten"
+        );
+        assert_eq!(row.corrections, 1);
+    }
+
+    #[test]
+    fn a_higher_authoritative_cost_charges_only_the_difference() {
+        let mut meter = StreamMeter::new(stream_spend_with_fallback(2));
+        meter.observe(&chunk("abcd")); // 2 prompt + 1 completion
+        let estimate = meter.usage();
+        meter.reconcile(&estimate).expect("within budget");
+        assert_eq!(meter.charged_cents, 3);
+
+        meter.observe(&usage_chunk(10));
+        let authoritative = meter.usage();
+        meter.reconcile(&authoritative).expect("within budget");
+
+        let row = meter.spend.budget.snapshot(&meter.spend.id).expect("row");
+        assert_eq!(row.spent_cents, 10, "exactly the authoritative charge");
+        assert_eq!(row.corrected_cents, 0, "nothing to reverse when it rose");
+        assert_eq!(row.corrections, 0);
+        assert_eq!(meter.charged_cents, 10);
+    }
+
+    #[test]
+    fn without_a_usage_chunk_the_fallback_estimate_is_the_charge() {
+        let mut meter = StreamMeter::new(stream_spend_with_fallback(2));
+        for content in ["abcd", "abcdefgh"] {
+            meter.observe(&chunk(content));
+            let usage = meter.usage();
+            meter.reconcile(&usage).expect("within budget");
+        }
+        let row = meter.spend.budget.snapshot(&meter.spend.id).expect("row");
+        // prompt 2 + completion (1 then 2 more)
+        assert_eq!(row.spent_cents, 5);
+        assert_eq!(
+            row.corrected_cents, 0,
+            "nothing authoritative arrived to reverse"
+        );
+        assert_eq!(meter.charged_cents, 5);
     }
 }

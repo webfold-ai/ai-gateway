@@ -89,7 +89,7 @@ impl State {
     }
 }
 
-/// The five quota operations. Mirrors `Song.Quota.Op`.
+/// The five quota operations of the port. Mirrors `Song.Quota.Op`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     /// A new pending spend is queued (validation in flight).
@@ -102,6 +102,16 @@ pub enum Op {
     Deny,
     /// The attempt costs nothing (preflight / dry-run / quiet). No state change.
     Skip,
+    /// A reversing entry for an earlier admitted spend: spent -= cost, pending unchanged.
+    ///
+    /// This one is the gateway's extension, not part of the Lean port. The Lean law has no
+    /// reversal because a validated writeback is final; in the streaming meter a provider's
+    /// later usage chunk is MORE authoritative than the pre-usage estimate charged at span
+    /// start, so the estimate is superseded by a correction rather than kept as a second
+    /// charge (Orca item 739, the item 203 / 367 money-path rule). `cost` is capped at the
+    /// row's `spent` (the `saturating_sub`, symmetric with `AdmitSpend`'s `saturating_add`),
+    /// so a correction can never make the state ill-formed or refund another request's spend.
+    CorrectSpend,
 }
 
 /// The decision the kernel returns. Mirrors `Song.Quota.Decision`.
@@ -170,6 +180,13 @@ pub fn decide(s: State, op: Op, cost: Cost) -> (State, Decision) {
                 )
             }
         }
+        Op::CorrectSpend => (
+            State {
+                spent: s.spent.saturating_sub(cost),
+                ..s
+            },
+            Decision::Admit,
+        ),
     }
 }
 
@@ -288,6 +305,20 @@ mod tests {
         let (s2, d) = decide(s, Op::VoidSpend, 0);
         assert_eq!(s2, s);
         assert_eq!(d, Decision::Deny { overage: 0 });
+    }
+
+    #[test]
+    fn correct_spend_reverses_an_admitted_spend_and_never_over_refunds() {
+        let s = State::new(50, 100, 0);
+        let (s2, d) = decide(s, Op::CorrectSpend, 30);
+        assert_eq!(s2.spent, 20);
+        assert_eq!(s2.pending, s.pending, "a correction consumes no pending");
+        assert_eq!(d, Decision::Admit);
+        // A correction larger than the row's spend is capped, not underflowed.
+        let (s3, d3) = decide(s2, Op::CorrectSpend, 30);
+        assert_eq!(s3.spent, 0);
+        assert!(s3.is_well_formed());
+        assert_eq!(d3, Decision::Admit);
     }
 
     // ── The spend-exactly-once headline invariant ──

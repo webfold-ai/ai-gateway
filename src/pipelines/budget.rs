@@ -342,6 +342,26 @@ impl Budget {
         }
     }
 
+    /// Apply a correction (a reversing entry) to every governing budget, atomically: the
+    /// meter charged an estimate before the provider's usage was known and the usage chunk
+    /// turned out to be authoritative and lower, so the difference is given back. This is
+    /// never an overwrite of the earlier charge: the row keeps `corrected_cents` and
+    /// `corrections` as its own audit trail, and `spent` is admissions minus corrections.
+    /// The refund is capped per row at that row's spend, so it can never underflow or take
+    /// back another request's spend.
+    pub fn correct(&self, id: &BudgetId, amount: Cost) {
+        self.correct_at(id, amount, now_unix());
+    }
+
+    pub fn correct_at(&self, id: &BudgetId, amount: Cost, now: u64) {
+        let keys = self.keys(id);
+        self.reset_windows(&keys, now);
+        let rows: Vec<(&str, u64)> = keys.iter().map(|(k, l)| (k.as_str(), *l)).collect();
+        self.inner
+            .ledgers
+            .apply_all(&rows, Op::CorrectSpend, amount);
+    }
+
     /// One budget row, for the tenant-scoped `/spend` surface.
     pub fn snapshot(&self, id: &BudgetId) -> Option<QuotaSnapshot> {
         let key = id.lane_key().unwrap_or_else(|| id.tenant().to_string());
@@ -492,6 +512,22 @@ mod tests {
         budget
             .check_at(&id, 160)
             .expect("the window rolled over at 160");
+        assert_eq!(budget.snapshot(&id).unwrap().spent_cents, 0);
+    }
+
+    #[test]
+    fn a_correction_reverses_spend_without_overwriting_the_admission() {
+        let budget = Budget::new(config(10));
+        let id = tenant("acme");
+        budget.charge_at(&id, 7, 100).expect("admitted");
+        budget.correct_at(&id, 5, 100);
+        let row = budget.snapshot(&id).expect("row exists");
+        assert_eq!(row.spent_cents, 2, "7 admitted minus 5 reversed");
+        assert_eq!(row.corrected_cents, 5, "the reversal is its own entry");
+        assert_eq!(row.corrections, 1);
+        assert_eq!(row.admitted, 2, "the original admission is still counted");
+        // The ceiling has room again, and a correction cannot refund more than is spent.
+        budget.correct_at(&id, 100, 100);
         assert_eq!(budget.snapshot(&id).unwrap().spent_cents, 0);
     }
 

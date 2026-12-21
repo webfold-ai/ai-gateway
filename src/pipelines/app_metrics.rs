@@ -53,6 +53,11 @@ const TOKENS_METRIC: &str = "ptyktos_gateway_tokens_total";
 /// Metric name for budget refusals (the typed 429 / mid-stream cut). Counter.
 const BUDGET_REFUSALS_METRIC: &str = "ptyktos_gateway_budget_refusals_total";
 
+/// Metric name for cents given back by a correction (an estimate superseded by the
+/// authoritative cost). Counter. The spend counter never decreases, so a reversal is its
+/// own series: `spend - correction` is the authoritative total.
+const SPEND_CORRECTION_CENTS_METRIC: &str = "ptyktos_gateway_spend_correction_cents_total";
+
 /// Increment a labelled counter `n` times. The counter surface this crate already uses is
 /// `inc()`; a token count is small enough that the loop is cheaper than a second dependency
 /// assumption about biota's API.
@@ -142,6 +147,31 @@ pub fn record_budget_refusal(
             ("model", served),
         ],
         1,
+    );
+}
+
+/// Record cents reversed by a correction for one tenant / lane / served model. The spend
+/// counter is monotonic, so the reversal is a separate series rather than a negative
+/// increment: `spend_cents - correction_cents` is the authoritative charge.
+pub fn record_spend_correction(
+    registry: &Arc<Registry>,
+    tenant: &str,
+    lane: Option<&str>,
+    served: &str,
+    cost_cents: u64,
+    streamed: bool,
+) {
+    let streamed = if streamed { "true" } else { "false" };
+    add_counter(
+        registry,
+        SPEND_CORRECTION_CENTS_METRIC,
+        &[
+            ("tenant", tenant),
+            ("lane", lane.unwrap_or("")),
+            ("model", served),
+            ("streamed", streamed),
+        ],
+        cost_cents,
     );
 }
 

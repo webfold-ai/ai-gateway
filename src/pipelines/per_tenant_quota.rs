@@ -26,6 +26,12 @@ pub struct TenantState {
     pub admitted: u64,
     pub denied: u64,
     pub voided: u64,
+    /// Cents given back by reversing entries (`Op::CorrectSpend`). The row's `spent` is
+    /// admissions minus corrections; this is the correction side of that sum, kept
+    /// visible so a refund is an entry of its own, never a silent overwrite.
+    pub corrected_cents: u64,
+    /// How many reversing entries the row has taken.
+    pub corrections: u64,
 }
 
 impl TenantState {
@@ -35,6 +41,8 @@ impl TenantState {
             admitted: 0,
             denied: 0,
             voided: 0,
+            corrected_cents: 0,
+            corrections: 0,
         }
     }
 }
@@ -65,10 +73,15 @@ impl PerTenantQuota {
         let row = guard
             .entry(tenant.to_string())
             .or_insert_with(|| TenantState::new(self.default_limit));
+        let before = row.quota.spent;
         let (next_state, decision) = quota::decide(row.quota, op, cost);
         row.quota = next_state;
         match (op, decision) {
             (_, Decision::Admit) if matches!(op, Op::VoidSpend) => row.voided += 1,
+            (Op::CorrectSpend, Decision::Admit) => {
+                row.corrected_cents += before.saturating_sub(row.quota.spent);
+                row.corrections += 1;
+            }
             (_, Decision::Admit) => row.admitted += 1,
             (_, Decision::Deny { .. }) => row.denied += 1,
             (_, Decision::Skip) => {}
@@ -146,10 +159,18 @@ impl PerTenantQuota {
                 let mut last = Decision::Skip;
                 for (key, _) in rows {
                     let row = guard.get_mut(*key).expect("ensured above");
+                    let before = row.quota.spent;
                     let (next, decision) = quota::decide(row.quota, op, cost);
                     row.quota = next;
                     match decision {
-                        Decision::Admit => row.admitted += 1,
+                        Decision::Admit => {
+                            if matches!(op, Op::CorrectSpend) {
+                                row.corrected_cents += before.saturating_sub(row.quota.spent);
+                                row.corrections += 1;
+                            } else {
+                                row.admitted += 1;
+                            }
+                        }
                         Decision::Deny { .. } => row.denied += 1,
                         Decision::Skip => {}
                     }
@@ -190,6 +211,10 @@ pub struct QuotaSnapshot {
     pub admitted: u64,
     pub denied: u64,
     pub voided: u64,
+    /// Cents reversed by corrections, and the number of correcting entries. Exposed so an
+    /// operator can see that a row's spend was superseded rather than silently rewritten.
+    pub corrected_cents: u64,
+    pub corrections: u64,
 }
 
 impl From<(String, TenantState)> for QuotaSnapshot {
@@ -203,6 +228,8 @@ impl From<(String, TenantState)> for QuotaSnapshot {
             admitted: row.admitted,
             denied: row.denied,
             voided: row.voided,
+            corrected_cents: row.corrected_cents,
+            corrections: row.corrections,
         }
     }
 }
