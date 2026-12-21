@@ -29,9 +29,9 @@ calls `pi.registerProvider` with `api: "openai-completions"` and the gateway's b
 four environment variables so nothing is baked in:
 
 ```
-AI_GATEWAY_URL     default http://10.0.63.10:3111/api/v1
+AI_GATEWAY_URL     configured API base URL ending in /api/v1
 AI_GATEWAY_TOKEN   the bearer the gateway expects
-AI_GATEWAY_TENANT  sent once as x-webfold-tenant (required in platform-token mode). Duplicate or retired tenant headers are refused.
+AI_GATEWAY_TENANT  sent once as x-webfold-tenant (required in platform-token mode). Reject retired or repeated claims. The pinned Servelet decoder can hide repeats, so verify a corrected decoder before rollout.
 AI_GATEWAY_MODELS  comma-separated ids; default minimax/minimax-m3
 ```
 

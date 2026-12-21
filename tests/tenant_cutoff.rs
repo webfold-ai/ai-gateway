@@ -61,12 +61,31 @@ fn one_stale_pi_installation_holds_the_cutoff() {
 }
 
 #[test]
+fn both_telos_account_readers_need_their_own_receipt_at_cutoff() {
+    let current = fixture();
+    for (id, route) in [
+        ("telos-static-chat", "/v1/chat/completions"),
+        ("telos-static-usage", "/v1/usage"),
+    ] {
+        let row = current.lines().find(|row| row.starts_with(id)).unwrap();
+        assert_eq!(row.split('\t').nth(1), Some(route));
+        let prefix = row.rsplitn(3, '\t').last().unwrap();
+        let pending = current.replace(row, &format!("{prefix}\tpending\tpending"));
+        check("0.11.99", &pending).unwrap();
+        for version in ["0.12.0-rc.1", "0.12.0"] {
+            assert!(check(version, &pending).unwrap_err().contains(id));
+        }
+    }
+}
+
+#[test]
 fn known_callers_cannot_be_stale_missing_duplicated_or_incompatible() {
     let current = fixture();
     for row in current.lines() {
         let mut fields: Vec<_> = row.split('\t').collect();
         let id = fields[0];
         for (col, bad) in [
+            (1, "unknown-route"),
             (5, "0.0.0"),
             (5, "unknown"),
             (6, "pending"),

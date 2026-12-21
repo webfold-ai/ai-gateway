@@ -44,13 +44,21 @@ There is no `SECURITY.md` in this repository yet. Report vulnerabilities private
 ## Tenant identity
 
 The trusted platform proxy sends its private bearer and exactly one `x-webfold-tenant`.
-Axum and Servelet return 401 for an absent, blank, malformed, repeated or retired tenant field.
-A configured API key still selects its tenant from the key table. A conflicting claim is rejected.
+Handlers require one valid tenant in platform mode and reject retired or ambiguous claims
+with 401. A configured API key still selects its tenant from the key table. A conflicting
+claim is rejected. The pinned Servelet decoder can collapse repeated fields before the
+handler sees them. Hold rollout until a corrected release and route checks confirm that
+every occurrence reaches the handler.
 
 ### Release check
 
 `build.rs` reads [the caller inventory](tenant-callers.tsv) on every build. Each row identifies
-a platform caller, route under `/api/v1/`, minimum reviewed version, header and source location.
+a caller or receiver, route, minimum reviewed version, tenant field and source location.
+Relative routes refer to the gateway under `/api/v1/`. The Telos rows cover two distinct
+account readers, POST `/v1/chat/completions` and GET `/v1/usage`. In both cases the bearer
+selects an account. Any tenant assertion must match that account. Only chat can dispatch
+to an upstream. Usage reads the account's ledger. Each reader needs its own deployment
+receipt confirming the decoder and account checks, even when no upstream is configured.
 Versions refer to the package containing the caller or its deployment definition. For Pi use
 the hub release containing the installed extension. Before 0.12.0 the inventory distinguishes
 unverified deployments (`pending`) from confirmed old callers (`stale`). From 0.12.0, including

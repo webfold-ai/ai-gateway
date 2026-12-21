@@ -21,6 +21,12 @@ const REQUIRED: &[&str] = &[
     "langevals-deepeval",
     "langevals-promptfoo",
     "langevals-ndjson",
+    "langevals-harbor",
+    "saas-answer-eval",
+    "caretaker-review",
+    "metrics-scrapers",
+    "telos-static-chat",
+    "telos-static-usage",
 ];
 
 fn version(s: &str) -> Option<[u32; 3]> {
@@ -50,8 +56,30 @@ pub fn check(gateway: &str, inventory: &str) -> Result<(), String> {
         if !REQUIRED.contains(&id)
             || !seen.insert(id)
             || !matches!(
-                route,
-                "models" | "chat/completions" | "completions" | "embeddings"
+                (id, route),
+                ("metrics-scrapers", "/metrics")
+                    | ("telos-static-chat", "/v1/chat/completions")
+                    | ("telos-static-usage", "/v1/usage")
+                    | ("langevals-harbor", "child-configured")
+                    | ("biota-completions", "completions")
+                    | ("biota-embeddings", "embeddings")
+                    | ("saas-models" | "saas-llm-slot" | "biota-models", "models")
+                    | (
+                        "saas-chat"
+                            | "saas-repository"
+                            | "saas-judge"
+                            | "saas-answers"
+                            | "pi-provider"
+                            | "biota-chat"
+                            | "langwatch-provider"
+                            | "langevals-bridge"
+                            | "langevals-deepeval"
+                            | "langevals-promptfoo"
+                            | "langevals-ndjson"
+                            | "saas-answer-eval"
+                            | "caretaker-review",
+                        "chat/completions"
+                    )
             )
             || header != "x-webfold-tenant"
             || !source.contains('/')
