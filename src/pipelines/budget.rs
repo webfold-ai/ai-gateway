@@ -275,6 +275,27 @@ impl Budget {
     }
 
     pub fn check_at(&self, id: &BudgetId, now: u64) -> Result<(), BudgetRefusal> {
+        self.check_projected_at(id, 0, now)
+    }
+
+    /// Admit the request only if every governing budget has room left for `projected_cents`
+    /// beyond what is already settled. The projection is the labelled estimate of an in-flight
+    /// request (see [`crate::pipelines::usage_events::EstimateProjection`]): it is read here and
+    /// nowhere written to a ledger. A settled event is charged exactly once through [`Self::charge`].
+    pub fn check_projected(
+        &self,
+        id: &BudgetId,
+        projected_cents: u64,
+    ) -> Result<(), BudgetRefusal> {
+        self.check_projected_at(id, projected_cents, now_unix())
+    }
+
+    pub fn check_projected_at(
+        &self,
+        id: &BudgetId,
+        projected_cents: u64,
+        now: u64,
+    ) -> Result<(), BudgetRefusal> {
         let keys = self.keys(id);
         self.reset_windows(&keys, now);
         for (key, limit) in &keys {
@@ -282,18 +303,35 @@ impl Budget {
                 Some(row) => (row.quota.spent, row.quota.limit),
                 None => (0, *limit),
             };
-            if spent >= ceiling {
+            if spent >= ceiling || spent.saturating_add(projected_cents) > ceiling {
                 return Err(BudgetRefusal::new(
                     id,
                     ceiling,
                     spent,
-                    0,
+                    spent
+                        .saturating_add(projected_cents)
+                        .saturating_sub(ceiling),
                     self.inner.config.window_seconds,
                     self.resets_at(id, now),
                 ));
             }
         }
         Ok(())
+    }
+
+    /// The room left on the tightest governing budget: the smallest `limit - spent` over the
+    /// tenant and lane rows. A settled event larger than this is charged up to the ceiling, and
+    /// the remainder is the typed refusal.
+    pub fn headroom(&self, id: &BudgetId) -> u64 {
+        let keys = self.keys(id);
+        self.reset_windows(&keys, now_unix());
+        keys.iter()
+            .map(|(key, limit)| match self.inner.ledgers.snapshot(key) {
+                Some(row) => row.quota.limit.saturating_sub(row.quota.spent),
+                None => *limit,
+            })
+            .min()
+            .unwrap_or(0)
     }
 
     /// Admit `cost` against every governing budget, exactly once. All-or-nothing across the

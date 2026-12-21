@@ -20,6 +20,7 @@ pub mod spend_ledger;
 pub mod switchyard;
 pub mod telos_gate;
 pub mod tools;
+pub mod usage_events;
 
 /// The servelet surface: the same pipeline, served by the house HTTP stack.
 #[cfg(feature = "servelet-surface")]
