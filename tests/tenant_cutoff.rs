@@ -2,7 +2,7 @@
 mod tenant_cutoff;
 use tenant_cutoff::{INVENTORY, check};
 
-// Complete pending rows in memory only. This is a positive control, never release evidence.
+// Complete unverified rows in memory only. This is a positive control, never release evidence.
 fn fixture() -> String {
     INVENTORY
         .lines()
@@ -45,6 +45,19 @@ fn version_boundary_blocks_an_unverified_deployment() {
         check(release, &current).unwrap();
         assert!(check(release, &pending).is_err());
     }
+}
+
+#[test]
+fn one_stale_pi_installation_holds_the_cutoff() {
+    let current = fixture();
+    let pi = current
+        .lines()
+        .find(|row| row.starts_with("pi-provider\t"))
+        .unwrap();
+    let prefix = pi.rsplitn(3, '\t').last().unwrap();
+    let stale = current.replace(pi, &format!("{prefix}\tstale\tpending"));
+    check("0.11.99", &stale).unwrap();
+    assert!(check("0.12.0", &stale).unwrap_err().contains("pi-provider"));
 }
 
 #[test]

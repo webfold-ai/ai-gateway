@@ -12,6 +12,10 @@ const REQUIRED: &[&str] = &[
     "saas-llm-slot",
     "saas-answers",
     "pi-provider",
+    "biota-chat",
+    "biota-completions",
+    "biota-embeddings",
+    "biota-models",
     "langwatch-provider",
     "langevals-bridge",
     "langevals-deepeval",
@@ -45,7 +49,10 @@ pub fn check(gateway: &str, inventory: &str) -> Result<(), String> {
         };
         if !REQUIRED.contains(&id)
             || !seen.insert(id)
-            || !matches!(route, "models" | "chat/completions")
+            || !matches!(
+                route,
+                "models" | "chat/completions" | "completions" | "embeddings"
+            )
             || header != "x-webfold-tenant"
             || !source.contains('/')
             || !source.contains('#')
@@ -53,7 +60,7 @@ pub fn check(gateway: &str, inventory: &str) -> Result<(), String> {
             return Err(format!("invalid tenant inventory entry: {id}"));
         }
         let minimum = version(minimum).ok_or_else(|| format!("bad minimum for {id}"))?;
-        if !cutoff && deployed == "pending" && receipt == "pending" {
+        if !cutoff && matches!(deployed, "pending" | "stale") && receipt == "pending" {
             continue;
         }
         let deployed =

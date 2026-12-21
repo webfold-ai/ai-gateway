@@ -52,16 +52,34 @@ A configured API key still selects its tenant from the key table. A conflicting 
 `build.rs` reads [the caller inventory](tenant-callers.tsv) on every build. Each row identifies
 a platform caller, route under `/api/v1/`, minimum reviewed version, header and source location.
 Versions refer to the package containing the caller or its deployment definition. For Pi use
-the hub release containing the installed extension. Before 0.12.0 pending deployments are visible
-in the inventory. From 0.12.0, including prereleases, each caller needs a deployed version at or
-above the minimum and the SHA-256 digest of its reviewed migration receipt. Record the installed
-revision, effective configuration and redacted successful and rejected probes in that receipt.
+the hub release containing the installed extension. Before 0.12.0 the inventory distinguishes
+unverified deployments (`pending`) from confirmed old callers (`stale`). From 0.12.0, including
+prereleases, each caller needs a deployed version at or above the minimum and the SHA-256
+digest of its reviewed migration receipt. Record the installed revision, effective configuration
+and redacted successful and rejected probes in that receipt.
 Reviewers must verify the receipt against the rollout. The build checks its format and presence
 without contacting live systems. Runtime identity checks apply at every version.
 
 Run `cargo test -p hub --test tenant_cutoff` for boundary and mutation tests. Coordinate caller
 changes and drain old instances before switching the gateway. Hold a release if any installed
 copy or optional override remains unverified.
+
+### Migrating a customized Pi provider
+
+For a stopped, owner-managed installation, review the existing file and the expected result
+independently. Record both SHA-256 digests before authorizing the change. Use a private copy
+to rehearse the following commands. Keep every installation marked stale until readback and
+an authenticated request confirm the running extension has switched.
+
+```sh
+python3 scripts/migrate-pi-tenant.py apply "$extension" "$before_sha256" "$after_sha256"
+python3 scripts/migrate-pi-tenant.py rollback "$extension" "$before_sha256" "$after_sha256"
+```
+
+The commands are alternatives. Rollback restores the retired spelling and must stay out of
+service with a strict gateway. Both operations require a regular, singly linked file owned by
+the current user and the reviewed two occurrences (documentation and provider header).
+For the disposable loopback test, run `python3 scripts/test-pi-tenant.py` with Pi on PATH.
 
 ## Build stamp
 

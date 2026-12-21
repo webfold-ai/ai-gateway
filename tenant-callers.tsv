@@ -5,7 +5,11 @@ saas-judge	chat/completions	0.1.0	x-webfold-tenant	webfold-api/src/ai_gateway.rs
 saas-models	models	0.1.0	x-webfold-tenant	webfold-api/src/ai_gateway.rs#models	pending	pending
 saas-llm-slot	models	0.1.0	x-webfold-tenant	webfold-api/src/integrations/slots.rs#llm	pending	pending
 saas-answers	chat/completions	0.1.0	x-webfold-tenant	webfold-api/src/answer_engine.rs#for_account	pending	pending
-pi-provider	chat/completions	0.10.1	x-webfold-tenant	examples/pi-provider.ts#headers	pending	pending
+pi-provider	chat/completions	0.10.1	x-webfold-tenant	examples/pi-provider.ts#headers	stale	pending
+biota-chat	chat/completions	0.1.0	x-webfold-tenant	biota/aigw/src/lib.rs#Target::headers	pending	pending
+biota-completions	completions	0.1.0	x-webfold-tenant	biota/aigw/src/lib.rs#Target::headers	pending	pending
+biota-embeddings	embeddings	0.1.0	x-webfold-tenant	biota/aigw/src/lib.rs#Target::headers	pending	pending
+biota-models	models	0.1.0	x-webfold-tenant	biota/aigw/src/lib.rs#Target::headers	pending	pending
 langwatch-provider	chat/completions	0.1.0	x-webfold-tenant	webfold-api/deploy/stack/langwatch/README.md#ModelProvider	pending	pending
 langevals-bridge	chat/completions	3.2.0	x-webfold-tenant	langevals/langevals/webfold_bridges.py#headers	pending	pending
 langevals-deepeval	chat/completions	3.2.0	x-webfold-tenant	langevals/evaluators/deepeval/langevals_deepeval/_judge.py#extra_headers	pending	pending
