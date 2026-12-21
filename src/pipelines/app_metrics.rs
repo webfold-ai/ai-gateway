@@ -53,6 +53,13 @@ const TOKENS_METRIC: &str = "ptyktos_gateway_tokens_total";
 /// Metric name for budget refusals (the typed 429 / mid-stream cut). Counter.
 const BUDGET_REFUSALS_METRIC: &str = "ptyktos_gateway_budget_refusals_total";
 
+/// Metric name for appended usage events (the record's own count). Counter.
+const USAGE_EVENTS_METRIC: &str = "ptyktos_gateway_usage_events_total";
+
+/// Metric name for the live mid-stream estimate the guard reads. Gauge - a projection, never
+/// a ledger, and labelled `estimated` in the design doc.
+const ESTIMATE_CENTS_METRIC: &str = "ptyktos_gateway_spend_estimate_cents";
+
 /// Increment a labelled counter `n` times. The counter surface this crate already uses is
 /// `inc()`; a token count is small enough that the loop is cheaper than a second dependency
 /// assumption about biota's API.
@@ -143,6 +150,62 @@ pub fn record_budget_refusal(
         ],
         1,
     );
+}
+
+/// Record one appended usage event: the event count (labelled by whether its cost is an
+/// estimate) and the estimate cents the guard projected while it was in flight.
+pub fn record_usage_event(
+    registry: &Arc<Registry>,
+    tenant: &str,
+    lane: Option<&str>,
+    served: &str,
+    cost_cents: u64,
+    estimated: bool,
+) {
+    let estimated = if estimated { "true" } else { "false" };
+    add_counter(
+        registry,
+        USAGE_EVENTS_METRIC,
+        &[
+            ("tenant", tenant),
+            ("lane", lane.unwrap_or("")),
+            ("model", served),
+            ("estimated", estimated),
+        ],
+        1,
+    );
+    add_counter(
+        registry,
+        SPEND_CENTS_METRIC,
+        &[
+            ("tenant", tenant),
+            ("lane", lane.unwrap_or("")),
+            ("model", served),
+            ("streamed", "true"),
+            ("estimated", estimated),
+        ],
+        cost_cents,
+    );
+}
+
+/// Record the labelled estimate the guard reads mid-stream. Never the ledger.
+pub fn record_estimate_cents(
+    registry: &Arc<Registry>,
+    tenant: &str,
+    lane: Option<&str>,
+    served: &str,
+    estimate_cents: u64,
+) {
+    registry
+        .gauge_with(
+            ESTIMATE_CENTS_METRIC,
+            &[
+                ("tenant", tenant),
+                ("lane", lane.unwrap_or("")),
+                ("model", served),
+            ],
+        )
+        .set(estimate_cents as f64);
 }
 
 /// Record one successful upstream call's latency. The histogram is registered

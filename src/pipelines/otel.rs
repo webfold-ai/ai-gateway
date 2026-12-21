@@ -196,6 +196,43 @@ impl OtelTracer {
         }
     }
 
+    /// Record the settled usage event on the streamed span: the same cost attributes as
+    /// [`Self::record_stream_attributes`] (one number, carried as integer cents and as USD), plus
+    /// the event's identity and its explicit estimate label. The ledger and the span therefore
+    /// read the same record, never two independently computed numbers.
+    pub fn record_usage_event(&mut self, event: &crate::pipelines::usage_events::RatedUsageEvent) {
+        for attribute in stream_attributes(&event.tenant, event.key.as_deref(), event.cost_cents) {
+            match attribute {
+                StreamAttribute::Text(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
+                StreamAttribute::Int(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
+                StreamAttribute::Double(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
+                StreamAttribute::Bool(key, value) => {
+                    self.span.set_attribute(KeyValue::new(key, value))
+                }
+            }
+        }
+        self.span.set_attribute(KeyValue::new(
+            "webfold.request_id",
+            event.request_id.clone(),
+        ));
+        self.span.set_attribute(KeyValue::new(
+            "webfold.price_version",
+            event.price_version.clone(),
+        ));
+        self.span
+            .set_attribute(KeyValue::new("gen_ai.usage.estimated", event.estimated));
+        self.span.set_attribute(KeyValue::new(
+            "gen_ai.usage.cached_tokens",
+            i64::from(event.tokens_cached),
+        ));
+    }
+
     pub fn log_success<T: RecordSpan>(&mut self, response: &T) {
         response.record_span(&mut self.span);
         self.span.set_status(Status::Ok);

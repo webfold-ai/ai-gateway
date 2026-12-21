@@ -273,7 +273,8 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
         .find(|plugin| matches!(plugin, PluginConfig::SpendLedger { .. }))
         .cloned()
     {
-        let ledger = SpendLedger::new(
+        let recorder = crate::pipelines::usage_events::UsageRecorder::from_env();
+        let ledger = SpendLedger::with_recorder(
             SpendLedgerConfig {
                 limit_cents,
                 tenant_limits,
@@ -283,6 +284,7 @@ pub fn create_pipeline(pipeline: &Pipeline, model_registry: &ModelRegistry) -> R
                 open_mode,
             },
             model_registry.app_metrics.clone(),
+            recorder,
         );
         router = router.merge(spend_routes(ledger.clone()));
         router = router.layer(axum::middleware::from_fn(
@@ -451,8 +453,13 @@ fn trace_and_stream(
                 }
             }
         }
-        if let Some(m) = meter.as_mut() {
-            m.finish(&mut tracer);
+        if let Some(m) = meter.as_mut()
+            && let Err(refusal) = m.finish(&mut tracer)
+        {
+            tracer.log_error(format!(
+                "budget refused at settle: {}",
+                refusal.error.budget_id
+            ));
         }
         tracer.streaming_end();
     }
@@ -497,7 +504,9 @@ pub async fn chat_completions(
                 let mut resp = Sse::new(trace_and_stream(
                     tracer,
                     stream,
-                    budget.clone().map(|Extension(budget)| budget),
+                    budget.clone().map(|Extension(budget)| {
+                        budget.with_provider(get_vendor_name(&provider_type))
+                    }),
                 ))
                 .keep_alive(KeepAlive::default())
                 .into_response();
@@ -780,7 +789,7 @@ async fn switchyard_chat_completions(
         let mut resp = Sse::new(trace_and_stream(
             tracer,
             stream,
-            budget.map(|Extension(budget)| budget),
+            budget.map(|Extension(budget)| budget.with_provider(get_vendor_name(&provider_type))),
         ))
         .keep_alive(KeepAlive::default())
         .into_response();
@@ -1805,10 +1814,10 @@ mod tests {
         assert!(body.contains("data:"), "expected an SSE body; got: {body}");
 
         let spend = read_spend(app, None).await;
-        assert_eq!(spend[0]["spent_cents"], 3, "3 one-token chunks: {spend}");
+        assert_eq!(spend[0]["cost_cents"], 3, "3 one-token chunks: {spend}");
         assert_eq!(
-            spend[0]["voided"], 0,
-            "the old void path must be gone: {spend}"
+            spend[0]["estimated_cents"], 3,
+            "no usage chunk: the cost is labelled an estimate, never voided: {spend}"
         );
 
         let rendered = metrics.render();
@@ -1838,7 +1847,10 @@ mod tests {
             "{body}"
         );
         assert!(body.contains("\"ceiling_cents\":2"), "{body}");
-        assert!(body.contains("\"spent_cents\":2"), "{body}");
+        assert!(
+            body.contains("\"spent_cents\":0"),
+            "the cut is decided on the projection before any charge: {body}"
+        );
         assert!(
             body.matches("data:").count() >= 2,
             "chunks already streamed must precede the refusal: {body}"
@@ -1846,8 +1858,8 @@ mod tests {
 
         let spend = read_spend(app, None).await;
         assert_eq!(
-            spend[0]["spent_cents"], 2,
-            "only the admitted spend: {spend}"
+            spend[0]["cost_cents"], 3,
+            "the served tokens are the record: {spend}"
         );
         assert!(
             metrics
@@ -1894,7 +1906,7 @@ mod tests {
 
         let spend = read_spend(app, None).await;
         assert_eq!(
-            spend[0]["spent_cents"], 10,
+            spend[0]["cost_cents"], 10,
             "the usage chunk is authoritative"
         );
 
@@ -1926,7 +1938,7 @@ mod tests {
 
         let acme = read_spend(app.clone(), Some("acme")).await;
         assert_eq!(acme[0]["tenant"], "acme");
-        assert_eq!(acme[0]["spent_cents"], 1);
+        assert_eq!(acme[0]["cost_cents"], 1);
 
         let globex = read_spend(app, Some("globex")).await;
         assert_eq!(

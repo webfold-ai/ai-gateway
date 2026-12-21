@@ -12,20 +12,20 @@
 # The model key is an arbitrary routing key (the upstream is a mock); it is a
 # name the local model policy already lists so writing this script is allowed.
 #
-# Usage: dry-spend-ledger-test.sh [image]   (default wf-aigw:main-edd226d)
+# Usage: dry-spend-ledger-test.sh [image]   (default wf-aigw:item739-dry)
 
 set -uo pipefail
 umask 077
 
 STAMP=$(date +%Y%m%dT%H%M%S)
-BASE=$HOME/item715/dry-$STAMP
+BASE=$HOME/item739/dry-$STAMP
 IMAGE=${1:-wf-aigw:main-edd226d}
 GW_PORT=39101
 MOCK_PORT=39100
 OTLP_PORT=39102
 UPSTREAM_KEY="minimax/MiniMax-M3"
-TENANT=item715-dry
-TOKEN=item715-dry-token
+TENANT=item739-dry
+TOKEN=item739-dry-token
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 note() { echo "$*"; }
@@ -302,15 +302,15 @@ sleep 12
 docker stop aigw-spend-dry >/dev/null 2>&1
 sleep 2
 
-echo "--- /spend rows ---"
+echo "--- /spend rows (the fold) ---"
 python3 - "$BASE/spend.json" <<'PY'
 import json, sys
 rows = json.load(open(sys.argv[1]))
 print("rows: %d" % len(rows))
 for r in rows:
-    print("  tenant=%s lane=%s spent_cents=%s limit_cents=%s admitted=%s denied=%s" % (
-        r.get("tenant"), r.get("lane"), r.get("spent_cents"), r.get("limit_cents"),
-        r.get("admitted"), r.get("denied")))
+    print("  tenant=%s key=%s model=%s day=%s events=%s cost_cents=%s estimated_cents=%s limit_cents=%s" % (
+        r.get("tenant"), r.get("key"), r.get("model"), r.get("day"), r.get("events"),
+        r.get("cost_cents"), r.get("estimated_cents"), r.get("limit_cents")))
 PY
 
 echo "--- span attributes received (cost/tenant/model) ---"
@@ -325,33 +325,36 @@ for line in open(sys.argv[2]):
     k, _, v = line.strip().partition("=")
     attrs.setdefault(k, []).append(v)
 failures = []
-spent = sum(int(r.get("spent_cents") or 0) for r in rows)
+folded = sum(int(r.get("cost_cents") or 0) for r in rows)
+estimated = sum(int(r.get("estimated_cents") or 0) for r in rows)
 if not rows:
-    failures.append("the spend ledger has no row for the tenant")
-if spent <= 0:
-    failures.append("the spend ledger charged nothing (spent_cents = %s)" % spent)
+    failures.append("the spend fold has no row for the tenant")
+if folded <= 0:
+    failures.append("the spend fold is empty (cost_cents = %s)" % folded)
+if estimated != 0:
+    failures.append("the provider sent usage, so no part of the fold may be estimated (got %s)" % estimated)
 usd = None
 if "gen_ai.usage.cost_usd" not in attrs:
     failures.append("the span did not carry gen_ai.usage.cost_usd")
 else:
     usd = float(attrs["gen_ai.usage.cost_usd"][-1])
-    if abs(usd - spent / 100.0) > 1e-9:
-        failures.append("cost_usd %s != spent_cents/100 %s" % (usd, spent / 100.0))
+    if abs(usd - folded / 100.0) > 1e-9:
+        failures.append("cost_usd %s != cost_cents/100 %s" % (usd, folded / 100.0))
 if "gen_ai.usage.cost_estimate_cents" in attrs:
     span_cents = int(attrs["gen_ai.usage.cost_estimate_cents"][-1])
-    if span_cents != spent:
-        failures.append("span cost_estimate_cents %s != spend row %s" % (span_cents, spent))
+    if span_cents != folded:
+        failures.append("span cost_estimate_cents %s != spend fold %s" % (span_cents, folded))
 else:
     failures.append("the span did not carry gen_ai.usage.cost_estimate_cents")
+if attrs.get("gen_ai.usage.estimated", [None])[-1] not in (None, "false", "False"):
+    failures.append("the span says the cost is estimated although the provider sent usage")
 if attrs.get("webfold.tenant", [None])[-1] != tenant:
     failures.append("the span tenant is not %s" % tenant)
 if failures:
     print("FAIL: " + "; ".join(failures))
     sys.exit(1)
-print("PASS: the spend ledger charged %d cent and the span carried cost_usd %.2f for tenant %s"
-      % (spent, usd, tenant))
-if spent != 1:
-    print("NOTE: 10 measured tokens at 100 cents/1k price to 1 cent; the meter charged %d"
-          " (the pre-usage prompt fallback is charged before the usage chunk is authoritative)"
-          % spent)
+print("PASS: the /spend fold is %d cent and the span carried cost_usd %.2f for tenant %s"
+      % (folded, usd, tenant))
+if folded != 1:
+    print("NOTE: 10 measured tokens at 100 cents/1k price to 1 cent; the fold reads %d" % folded)
 PY
