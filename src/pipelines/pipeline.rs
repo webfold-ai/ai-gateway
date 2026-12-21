@@ -1806,7 +1806,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_streamed_request_is_counted_not_voided() {
+    async fn a_streamed_request_is_labelled_not_voided() {
         let (app, _calls, metrics) =
             build_streaming_spend_pipeline(100, 1000, &["abcd", "abcd", "abcd"], None, true);
         let (status, body) = send_chat(app.clone(), None).await;
@@ -1814,7 +1814,10 @@ mod tests {
         assert!(body.contains("data:"), "expected an SSE body; got: {body}");
 
         let spend = read_spend(app, None).await;
-        assert_eq!(spend[0]["cost_cents"], 3, "3 one-token chunks: {spend}");
+        assert_eq!(
+            spend[0]["cost_cents"], 0,
+            "no usage chunk: nothing is charged: {spend}"
+        );
         assert_eq!(
             spend[0]["estimated_cents"], 3,
             "no usage chunk: the cost is labelled an estimate, never voided: {spend}"
@@ -1858,9 +1861,10 @@ mod tests {
 
         let spend = read_spend(app, None).await;
         assert_eq!(
-            spend[0]["cost_cents"], 3,
-            "the served tokens are the record: {spend}"
+            spend[0]["cost_cents"], 0,
+            "an estimate is never a charge: {spend}"
         );
+        assert_eq!(spend[0]["estimated_cents"], 3, "{spend}");
         assert!(
             metrics
                 .render()
@@ -1871,8 +1875,14 @@ mod tests {
 
     #[tokio::test]
     async fn an_over_budget_tenant_is_refused_before_the_upstream_call() {
+        let usage = Usage {
+            prompt_tokens: 1,
+            completion_tokens: 0,
+            total_tokens: 1,
+            ..Default::default()
+        };
         let (app, calls, _metrics) =
-            build_streaming_spend_pipeline(1, 1000, &["abcd"], None, false);
+            build_streaming_spend_pipeline(1, 1000, &["abcd"], Some(usage), false);
         let (status, _body) = send_chat(app.clone(), Some("acme")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -1931,8 +1941,14 @@ mod tests {
 
     #[tokio::test]
     async fn one_tenants_spend_is_not_visible_to_another() {
+        let usage = Usage {
+            prompt_tokens: 1,
+            completion_tokens: 0,
+            total_tokens: 1,
+            ..Default::default()
+        };
         let (app, _calls, _metrics) =
-            build_streaming_spend_pipeline(100, 1000, &["abcd"], None, false);
+            build_streaming_spend_pipeline(100, 1000, &["abcd"], Some(usage), false);
         let (status, _body) = send_chat(app.clone(), Some("acme")).await;
         assert_eq!(status, StatusCode::OK);
 

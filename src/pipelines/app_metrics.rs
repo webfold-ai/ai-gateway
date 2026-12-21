@@ -60,6 +60,15 @@ const USAGE_EVENTS_METRIC: &str = "ptyktos_gateway_usage_events_total";
 /// a ledger, and labelled `estimated` in the design doc.
 const ESTIMATE_CENTS_METRIC: &str = "ptyktos_gateway_spend_estimate_cents";
 
+/// Metric name for the events that could not be delivered to the record layer. Counter.
+const USAGE_DELIVERY_FAILURES_METRIC: &str = "ptyktos_gateway_usage_delivery_failures_total";
+
+/// Metric name for the events the bounded outbox had to drop. Counter - never silent.
+const USAGE_DROPPED_METRIC: &str = "ptyktos_gateway_usage_events_dropped_total";
+
+/// Metric name for the events waiting in the outbox for a retry. Gauge.
+const USAGE_OUTBOX_METRIC: &str = "ptyktos_gateway_usage_outbox_pending";
+
 /// Increment a labelled counter `n` times. The counter surface this crate already uses is
 /// `inc()`; a token count is small enough that the loop is cheaper than a second dependency
 /// assumption about biota's API.
@@ -206,6 +215,27 @@ pub fn record_estimate_cents(
             ],
         )
         .set(estimate_cents as f64);
+}
+
+/// Record the delivery state after one appended event: a failure is a counter, a drop is a
+/// counter, and the outbox depth is a gauge, so a lost delivery is visible rather than a log line.
+pub fn record_usage_delivery(
+    registry: &Arc<Registry>,
+    queued: bool,
+    dropped: bool,
+    outbox_len: usize,
+) {
+    if queued {
+        registry
+            .counter_with(USAGE_DELIVERY_FAILURES_METRIC, &[])
+            .inc();
+    }
+    if dropped {
+        registry.counter_with(USAGE_DROPPED_METRIC, &[]).inc();
+    }
+    registry
+        .gauge_with(USAGE_OUTBOX_METRIC, &[])
+        .set(outbox_len as f64);
 }
 
 /// Record one successful upstream call's latency. The histogram is registered

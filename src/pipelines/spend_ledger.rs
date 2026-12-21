@@ -110,6 +110,16 @@ fn charge_settled(budget: &Budget, id: &BudgetId, cost: u64) -> Result<(), Budge
     }))
 }
 
+/// The request facts a completion is rated from, bundled so the meter's signature stays a
+/// record of what is measured rather than a parameter list.
+pub struct CompletionMetering<'a> {
+    pub request_id: &'a str,
+    pub provider: &'a str,
+    pub latency_ms: u64,
+    pub prompt_fallback: u32,
+    pub billing_owned: bool,
+}
+
 #[derive(Clone)]
 pub struct SpendLedger {
     budget: Budget,
@@ -156,11 +166,13 @@ impl SpendLedger {
         &self,
         id: &BudgetId,
         completion: &ChatCompletion,
-        request_id: &str,
-        provider: &str,
-        latency_ms: u64,
-        prompt_fallback: u32,
+        metering: &CompletionMetering<'_>,
     ) -> Result<(), BudgetRefusal> {
+        let request_id = metering.request_id;
+        let provider = metering.provider;
+        let latency_ms = metering.latency_ms;
+        let prompt_fallback = metering.prompt_fallback;
+        let billing_owned = metering.billing_owned;
         let usage = &completion.usage;
         let cached = usage
             .prompt_tokens_details
@@ -193,9 +205,16 @@ impl SpendLedger {
             price_version: self.price.version(),
             cost_cents: cost,
             estimated,
+            billing_owned,
             occurred_at: now_unix(),
         };
-        let new = self.recorder.record(event);
+        let outcome = self.recorder.record_outcome(event);
+        app_metrics::record_usage_delivery(
+            &self.metrics,
+            outcome.queued,
+            outcome.dropped,
+            self.recorder.outbox_len(),
+        );
         app_metrics::record_usage_event(
             &self.metrics,
             id.tenant(),
@@ -204,8 +223,12 @@ impl SpendLedger {
             cost,
             estimated,
         );
-        if !new {
+        if !outcome.new {
             // The same request id is already recorded: no second charge.
+            return Ok(());
+        }
+        if estimated {
+            // An estimate is never a charge.
             return Ok(());
         }
         let result = self.budget.charge(id, cost);
@@ -236,6 +259,9 @@ pub struct StreamSpend {
     pub prompt_tokens_fallback: u32,
     /// The idempotency key of this request, minted once at admission.
     pub request_id: String,
+    /// The call is owned by the billing stack (it came through the saas-api gateway proxy,
+    /// which records `llm.tokens` itself): the gateway records it but does not post it.
+    pub billing_owned: bool,
     /// The provider that served it (set by the handler once the route is chosen).
     pub provider: String,
     /// When the request was admitted, for the event's latency.
@@ -359,7 +385,7 @@ impl StreamMeter {
             served: served.clone(),
             tokens: total,
             cost_cents: cost,
-            estimated: !self.saw_usage,
+            estimated: true,
         });
         let projected = self
             .spend
@@ -431,10 +457,17 @@ impl StreamMeter {
             price_version: self.spend.price.version(),
             cost_cents: cost,
             estimated,
+            billing_owned: self.spend.billing_owned,
             occurred_at: now_unix(),
         };
-        let new = self.spend.recorder.record(event.clone());
+        let outcome = self.spend.recorder.record_outcome(event.clone());
         tracer.record_usage_event(&event);
+        app_metrics::record_usage_delivery(
+            &self.spend.metrics,
+            outcome.queued,
+            outcome.dropped,
+            self.spend.recorder.outbox_len(),
+        );
         app_metrics::record_usage_event(
             &self.spend.metrics,
             self.spend.id.tenant(),
@@ -443,7 +476,11 @@ impl StreamMeter {
             cost,
             estimated,
         );
-        if !new {
+        if !outcome.new {
+            return Ok(());
+        }
+        if estimated {
+            // An estimate is never a charge: it stays a labelled unknown in the fold.
             return Ok(());
         }
         let result = charge_settled(&self.spend.budget, &self.spend.id, cost);
@@ -456,6 +493,73 @@ impl StreamMeter {
             );
         }
         result
+    }
+}
+
+impl Drop for StreamMeter {
+    /// A client disconnect drops the stream - and this meter - without running `finish`. The
+    /// partial usage is appended as a labelled event (still `estimated` unless the provider's
+    /// usage had arrived) and the estimate projection is cleared by the append, so a disconnect
+    /// leaves no in-flight row behind and charges nothing it cannot measure.
+    fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        let usage = self.usage();
+        let served = self.served_name();
+        let estimated = !self.saw_usage;
+        let cost = self.spend.price.cost_for_tokens(self.total_tokens());
+        let event = RatedUsageEvent {
+            schema: SCHEMA_VERSION.to_string(),
+            request_id: self.spend.request_id.clone(),
+            tenant: self.spend.id.tenant().to_string(),
+            key: self.spend.id.lane().map(str::to_string),
+            meter: LLM_TOKENS_METER.to_string(),
+            served: served.clone(),
+            provider: self.spend.provider.clone(),
+            tokens_input: usage.prompt_tokens,
+            tokens_output: usage.completion_tokens,
+            tokens_cached: self.cached_tokens,
+            latency_ms: self.spend.started.elapsed().as_millis() as u64,
+            price_version: self.spend.price.version(),
+            cost_cents: cost,
+            estimated,
+            billing_owned: self.spend.billing_owned,
+            occurred_at: now_unix(),
+        };
+        self.spend.recorder.record(event);
+        if !estimated {
+            let _ = charge_settled(&self.spend.budget, &self.spend.id, cost);
+        }
+    }
+}
+
+/// The caller-supplied request identity. A retry of the same request repeats it, so the
+/// idempotency key is stable across retries; without it a fresh UUID is the only identity.
+pub const REQUEST_ID_HEADER: &str = "x-request-id";
+
+/// The marker the billing stack's gateway proxy sets (`webfold-saas-api`'s
+/// `completion_request` sends `x-ptyktos-member`): a call carrying it is already metered by the
+/// billing stack, so the gateway records it but does not post it.
+pub const BILLING_STACK_HEADER: &str = "x-ptyktos-member";
+
+/// The idempotency key of a request: the tenant and the caller's `x-request-id` when it sent a
+/// well-formed one (a retry repeats it), otherwise a fresh UUID. Scoped by tenant so two
+/// tenants cannot collide.
+fn request_identity(tenant: Option<&str>, headers: &HeaderMap) -> String {
+    let supplied = headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && id.len() <= 128)
+        .filter(|id| {
+            id.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+        });
+    match supplied {
+        Some(id) => format!("{}:{id}", tenant.unwrap_or("anonymous")),
+        None => uuid::Uuid::new_v4().to_string(),
     }
 }
 
@@ -576,11 +680,14 @@ pub async fn spend_ledger_middleware(
     }
 
     let started = Instant::now();
-    let request_id = uuid::Uuid::new_v4().to_string();
     let tenant = request
         .extensions()
         .get::<AuthedCredential>()
         .map(|credential| credential.0.tenant_id.clone());
+    let request_id = request_identity(tenant.as_deref(), request.headers());
+    // The saas-api gateway proxy records `llm.tokens` itself after this call; a call it made
+    // is not posted again by the gateway, or the settlement would bill it twice.
+    let billing_owned = request.headers().contains_key(BILLING_STACK_HEADER);
     let lane = lane_from_headers(request.headers());
     let open_mode = ledger.budget.config().open_mode;
 
@@ -610,6 +717,7 @@ pub async fn spend_ledger_middleware(
         metrics: ledger.metrics.clone(),
         prompt_tokens_fallback,
         request_id: request_id.clone(),
+        billing_owned,
         provider: "unknown".to_string(),
         started,
         recorder: ledger.recorder.clone(),
@@ -652,14 +760,14 @@ pub async fn spend_ledger_middleware(
         }
         let provider = provider_from_headers(&parts.headers);
         let latency_ms = started.elapsed().as_millis() as u64;
-        if let Err(refusal) = ledger.record_completion(
-            &id,
-            &completion,
-            &request_id,
-            &provider,
+        let metering = CompletionMetering {
+            request_id: &request_id,
+            provider: &provider,
             latency_ms,
-            prompt_tokens_fallback,
-        ) {
+            prompt_fallback: prompt_tokens_fallback,
+            billing_owned,
+        };
+        if let Err(refusal) = ledger.record_completion(&id, &completion, &metering) {
             // The upstream answered but the ceiling was crossed: the caller gets the typed
             // refusal, never a completion it did not pay for. The event is the record.
             return refusal.into_response();
@@ -673,7 +781,9 @@ pub async fn spend_ledger_middleware(
 mod tests {
     use super::*;
     use crate::pipelines::budget::BUDGET_EXCEEDED;
-    use crate::pipelines::usage_events::{SpendRow, UsageEventLog};
+    use crate::pipelines::usage_events::{
+        EstimateProjection, RecordingSink, SpendRow, UsageEventLog, UsageRecorder,
+    };
 
     fn ledger(limit_cents: u64, cost_cents_per_1k_tokens: u64) -> SpendLedger {
         SpendLedger::new(
@@ -708,6 +818,16 @@ mod tests {
         }
     }
 
+    fn metering(request_id: &str, billing_owned: bool) -> CompletionMetering<'_> {
+        CompletionMetering {
+            request_id,
+            provider: "openai",
+            latency_ms: 5,
+            prompt_fallback: 0,
+            billing_owned,
+        }
+    }
+
     #[test]
     fn the_request_amount_keeps_sub_cent_precision() {
         let ledger = ledger(100, 10);
@@ -720,7 +840,7 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), "r1", "openai", 5, 0)
+            .record_completion(&id, &completion(10), &metering("r1", false))
             .expect("within budget");
         assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 10);
         let rows = ledger.recorder.log.fold("acme", 100);
@@ -735,10 +855,10 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), "r1", "openai", 5, 0)
+            .record_completion(&id, &completion(10), &metering("r1", false))
             .expect("within budget");
         ledger
-            .record_completion(&id, &completion(10), "r1", "openai", 5, 0)
+            .record_completion(&id, &completion(10), &metering("r1", false))
             .expect("the replay is admitted");
         assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 10);
         assert_eq!(ledger.recorder.log.len(), 1);
@@ -750,7 +870,7 @@ mod tests {
         let ledger = ledger(5, 1000);
         let id = BudgetId::new("acme", None);
         let refusal = ledger
-            .record_completion(&id, &completion(10), "r1", "openai", 5, 0)
+            .record_completion(&id, &completion(10), &metering("r1", false))
             .expect_err("over the ceiling");
         assert_eq!(refusal.error.kind, BUDGET_EXCEEDED);
         assert_eq!(ledger.budget.snapshot(&id).unwrap().spent_cents, 0);
@@ -801,6 +921,7 @@ mod tests {
             metrics: Arc::new(Registry::new()),
             prompt_tokens_fallback: fallback,
             request_id: "req-1".to_string(),
+            billing_owned: false,
             provider: "openai".to_string(),
             started: Instant::now(),
             recorder: ledger.recorder.clone(),
@@ -878,12 +999,13 @@ mod tests {
     #[test]
     fn without_a_usage_chunk_the_event_is_an_explicit_estimate() {
         let (rows, _) = run_shape(2, None);
-        // prompt 2 + completion 1
-        assert_eq!(rows[0].cost_cents, 3);
+        // prompt 2 + completion 1: the fallback count, labelled and never charged
+        assert_eq!(rows[0].cost_cents, 0, "an estimate is not a settled cost");
         assert_eq!(
             rows[0].estimated_cents, 3,
             "the whole cost is labelled unknown"
         );
+        assert_eq!(rows[0].estimated_events, 1);
     }
 
     #[test]
@@ -893,7 +1015,7 @@ mod tests {
         let (no_usage, _) = run_shape(2, None);
         assert_eq!(lower[0].cost_cents, 3);
         assert_eq!(higher[0].cost_cents, 10);
-        assert_eq!(no_usage[0].cost_cents, 3);
+        assert_eq!(no_usage[0].cost_cents, 0, "never a charge");
         assert_eq!(no_usage[0].estimated_cents, 3);
     }
 
@@ -918,14 +1040,121 @@ mod tests {
         let ledger = ledger(100, 1000);
         let id = BudgetId::new("acme", None);
         ledger
-            .record_completion(&id, &completion(10), "r1", "openai", 5, 0)
+            .record_completion(&id, &completion(10), &metering("r1", false))
             .unwrap();
         ledger
-            .record_completion(&id, &completion(20), "r2", "openai", 5, 0)
+            .record_completion(&id, &completion(20), &metering("r2", false))
             .unwrap();
         for event in ledger.recorder.log.events() {
             log.append(event);
         }
         assert_eq!(log.fold("acme", 100), ledger.recorder.log.fold("acme", 100));
+    }
+
+    #[test]
+    fn a_retried_request_identity_charges_once() {
+        let ledger = ledger(100, 1000);
+        let id = BudgetId::new("acme", None);
+        ledger
+            .record_completion(&id, &completion(10), &metering("acme:retry-1", false))
+            .unwrap();
+        ledger
+            .record_completion(&id, &completion(10), &metering("acme:retry-1", false))
+            .unwrap();
+        assert_eq!(
+            ledger.budget.snapshot(&id).unwrap().spent_cents,
+            10,
+            "the retry is the same request, not a second charge"
+        );
+        assert_eq!(ledger.recorder.log.len(), 1);
+    }
+
+    #[test]
+    fn request_identity_honours_the_caller_header_and_scopes_by_tenant() {
+        let mut headers = HeaderMap::new();
+        headers.insert(REQUEST_ID_HEADER, "abc-123".parse().unwrap());
+        assert_eq!(request_identity(Some("acme"), &headers), "acme:abc-123");
+        assert_eq!(request_identity(Some("globex"), &headers), "globex:abc-123");
+        assert_ne!(
+            request_identity(Some("acme"), &HeaderMap::new()),
+            request_identity(Some("acme"), &HeaderMap::new()),
+            "without a header there is no identity to repeat"
+        );
+    }
+
+    #[test]
+    fn an_estimate_is_never_charged_and_always_labelled() {
+        let mut meter = StreamMeter::new(stream_spend(8));
+        let mut tracer = tracer();
+        meter.observe(&chunk("abcd"));
+        meter.settle(&mut tracer).unwrap();
+        // The provider usage arrives, but the projection is still an ESTIMATE by definition.
+        meter.observe(&usage_chunk(3));
+        meter.settle(&mut tracer).unwrap();
+        let estimates = meter.spend.recorder.estimates.snapshot();
+        assert!(!estimates.is_empty());
+        assert!(
+            estimates.iter().all(|estimate| estimate.estimated),
+            "every projection row is labelled estimated"
+        );
+        assert!(
+            meter.spend.budget.snapshot(&meter.spend.id).is_none(),
+            "nothing is charged before the settled event"
+        );
+    }
+
+    #[test]
+    fn a_disconnect_finalizes_the_event_and_clears_the_estimate() {
+        let mut meter = StreamMeter::new(stream_spend(8));
+        let recorder = meter.spend.recorder.clone();
+        let mut tracer = tracer();
+        meter.observe(&chunk("abcd"));
+        meter.settle(&mut tracer).unwrap();
+        assert_eq!(recorder.estimates.total_cents("acme"), 9);
+        drop(meter);
+        assert!(
+            recorder.estimates.is_empty(),
+            "a disconnect leaves no in-flight estimate"
+        );
+        let rows = recorder.log.fold("acme", 1000);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].estimated_events, 1);
+        assert_eq!(rows[0].cost_cents, 0, "an unknown is never a charge");
+    }
+
+    #[test]
+    fn a_billing_owned_call_is_not_posted_and_a_direct_call_is() {
+        let sink = RecordingSink::default();
+        let ledger = SpendLedger::with_recorder(
+            SpendLedgerConfig {
+                limit_cents: 100,
+                tenant_limits: BTreeMap::new(),
+                cost_cents_per_1k_tokens: 1000,
+                currency: "USD".into(),
+                window_seconds: 0,
+                open_mode: false,
+            },
+            Arc::new(Registry::new()),
+            UsageRecorder::new(
+                UsageEventLog::new(),
+                EstimateProjection::new(),
+                Arc::new(sink.clone()),
+            ),
+        );
+        let id = BudgetId::new("acme", None);
+        ledger
+            .record_completion(&id, &completion(10), &metering("r1", true))
+            .unwrap();
+        ledger
+            .record_completion(&id, &completion(10), &metering("r2", false))
+            .unwrap();
+        let delivered = sink.delivered.lock().unwrap();
+        assert_eq!(
+            delivered.len(),
+            1,
+            "only the call the billing stack does not own"
+        );
+        assert_eq!(delivered[0].request_id, "r2");
+        assert_eq!(ledger.recorder.log.len(), 2, "both are in the gateway fold");
     }
 }

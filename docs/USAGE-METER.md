@@ -77,18 +77,49 @@ and never a second charge.
 ## The projections
 
 * **`/spend` is a fold.** `UsageEventLog::fold` groups a tenant's events by `(model, key, day)`
-  and sums the token classes and the cost, splitting out `estimated_cents`. It is a pure
-  function of the append-only log: recomputable, never mutated. `GET /spend` returns it for the
-  authenticated tenant only.
+  and sums the token classes and the cost, splitting out `estimated_cents`. An event whose
+  provider sent no usage is counted in `estimated_events` and `estimated_cents` and is **never**
+  added to `cost_cents`: an estimate is not a charge. It is a pure function of the append-only
+  log: recomputable, never mutated. `GET /spend` returns it for the authenticated tenant only.
 * **The estimate is a separate, labelled projection.** `EstimateProjection` holds one row per
-  open request, every row `estimated: true`. `StreamMeter::settle` updates it from the stream so
-  far and the budget guard checks `spent + projected` against the ceiling; it never writes the
-  ledger. `GET /spend/estimates` exposes it. When the stream ends, the settled event is
-  appended (which clears the estimate) and is the only thing charged.
+  open request, every row `estimated: true` by construction - including once the provider's
+  usage has arrived, because a projection is still an estimate until the event settles.
+  `StreamMeter::settle` updates it from the stream so far and the budget guard checks
+  `spent + projected` against the ceiling; it never writes the ledger. `GET /spend/estimates`
+  exposes it. When the stream ends, the settled event is appended (which clears the estimate)
+  and is the only thing charged.
+* **A disconnect finalizes the event.** A client that goes away drops the stream and the meter
+  without running its end path; `Drop for StreamMeter` appends the partial usage as a labelled
+  event (still `estimated` unless the provider's usage had arrived) and clears the projection.
+  Nothing is left in flight, and nothing unmeasured is charged.
 * **No-usage is an explicit unknown.** A stream with no provider usage chunk produces an event
   with `estimated: true` and the fallback token count; the cost is labelled, not fabricated as
-  authoritative. LangWatch's spend events have the same idea: a request whose outcome never
-  arrives is recorded as `settled` with an unknown cost and `needs_reconciliation`.
+  authoritative, and it is not posted to the settlement meter. LangWatch's spend events have
+  the same idea: a request whose outcome never arrives is recorded as `settled` with an unknown
+  cost and `needs_reconciliation`.
+
+## Delivery, identity and durability
+
+* **One owner per call (the ownership rule).** The saas-api's gateway proxy
+  (`webfold-saas-api`'s `src/ai_gateway.rs`) already records a gateway call as the `llm.tokens`
+  meter after the call returns. A call that comes through it carries the `x-ptyktos-member`
+  header it sets; the gateway records that call with `billing_owned: true` and does **not** post
+  it to the meter store. A call made directly to the gateway has no such header and is posted.
+  The rule is on the event, so the record says who owns the charge.
+* **The idempotency key is the caller's identity, not a fresh UUID.** The gateway honours
+  `x-request-id`: the key is `<tenant>:<x-request-id>` (tenant-scoped so tenants cannot
+  collide), and only a caller that sends no id gets a generated UUID. A retry that repeats the
+  header is the same event and charges once.
+* **Delivery has an outbox, not a log line.** A failed post is counted
+  (`ptyktos_gateway_usage_delivery_failures_total`), kept in a bounded outbox
+  (`ptyktos_gateway_usage_outbox_pending`; the overflow is counted in
+  `ptyktos_gateway_usage_events_dropped_total`, never silent) and retried by
+  `UsageRecorder::retry_pending`.
+* **The fold survives a restart through a durable local copy.** With `USAGE_EVENT_LOG` set,
+  `UsageEventLog` appends each event as one JSON line and `fsync`s it before returning, and a
+  reopened log reads them back - the fold is recomputed from that copy. OpenMeter remains the
+  billing record; the local copy is what makes the projection recomputable without it.
+
 
 ## Correspondences
 

@@ -23,6 +23,7 @@ IMAGE=${1:-wf-aigw:main-edd226d}
 GW_PORT=39101
 MOCK_PORT=39100
 OTLP_PORT=39102
+OM_PORT=39103
 UPSTREAM_KEY="minimax/MiniMax-M3"
 TENANT=item739-dry
 TOKEN=item739-dry-token
@@ -35,12 +36,13 @@ cleanup() {
     docker rm -f aigw-spend-dry >/dev/null 2>&1
     [ -n "${MOCK_PID:-}" ] && kill "$MOCK_PID" 2>/dev/null
     [ -n "${RECV_PID:-}" ] && kill "$RECV_PID" 2>/dev/null
+    [ -n "${OM_PID:-}" ] && kill "$OM_PID" 2>/dev/null
     wait 2>/dev/null
 }
 trap cleanup EXIT
 
 docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "image $IMAGE missing"
-for port in "$GW_PORT" "$MOCK_PORT" "$OTLP_PORT"; do
+for port in "$GW_PORT" "$MOCK_PORT" "$OTLP_PORT" "$OM_PORT"; do
     ss -ltn "sport = :$port" | grep -q LISTEN && fail "port $port already in use on the box"
 done
 mkdir -p "$BASE"
@@ -51,6 +53,7 @@ mkdir -p "$BASE"
 cat >"$BASE/mock_upstream.py" <<'PY'
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
@@ -107,10 +110,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("cache-control", "no-cache")
         self.send_header("connection", "close")
         self.end_headers()
-        self.wfile.write(chunk({"role": "assistant", "content": "Hello "}))
-        self.wfile.write(chunk({"content": "world"}))
-        self.wfile.write(chunk({}, finish="stop", usage=USAGE))
-        self.wfile.write(b"data: [DONE]\n\n")
+        text = ""
+        for message in req.get("messages") or []:
+            if message.get("role") == "user":
+                text = str(message.get("content") or "").lower()
+        if "slow" in text:
+            # A stream that stays open: the dry client disconnects mid-stream.
+            self.wfile.write(chunk({"role": "assistant", "content": "Hello "}))
+            self.wfile.flush()
+            time.sleep(1)
+            self.wfile.write(chunk({"content": "world"}))
+            self.wfile.flush()
+            time.sleep(30)
+        elif "no-usage" in text:
+            # No usage chunk at all: the gateway must record an explicit estimate.
+            self.wfile.write(chunk({"role": "assistant", "content": "Hello "}))
+            self.wfile.write(chunk({"content": "world"}))
+            self.wfile.write(b"data: [DONE]\n\n")
+        else:
+            self.wfile.write(chunk({"role": "assistant", "content": "Hello "}))
+            self.wfile.write(chunk({"content": "world"}))
+            self.wfile.write(chunk({}, finish="stop", usage=USAGE))
+            self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
         self.close_connection = True
 
@@ -228,6 +249,35 @@ class Handler(BaseHTTPRequestHandler):
 ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 PY
 
+# --- the OpenMeter receiver: counts the CloudEvents the gateway posts to the
+# --- settlement's meter store (test values only).
+cat >"$BASE/openmeter_receiver.py" <<'PY'
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+OUT, PORT = sys.argv[1], int(sys.argv[2])
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length") or 0)
+        body = self.rfile.read(n)
+        if self.path == "/api/v1/events":
+            with open(OUT, "a") as f:
+                f.write(body.decode("utf-8", "replace") + "\n")
+        self.send_response(204)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
+
+ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+PY
+
 # --- the dry gateway config: the serving plugin set, test values only.
 cat >"$BASE/config.yaml" <<EOF
 # Throwaway config for the item 715 spend-ledger dry run (test values only).
@@ -261,8 +311,8 @@ pipelines:
           window_seconds: 0
 EOF
 chmod 644 "$BASE/config.yaml"
-printf 'PORT=%s\nCONFIG_FILE_PATH=/config/config.yaml\nAI_GATEWAY_PLATFORM_TOKEN=%s\n' \
-    "$GW_PORT" "$TOKEN" >"$BASE/test.env"
+printf 'PORT=%s\nCONFIG_FILE_PATH=/config/config.yaml\nAI_GATEWAY_PLATFORM_TOKEN=%s\nOPENMETER_URL=http://127.0.0.1:%s\nOPENMETER_SOURCE=ai-gateway\n' \
+    "$GW_PORT" "$TOKEN" "$OM_PORT" >"$BASE/test.env"
 chmod 644 "$BASE/test.env"
 : >"$BASE/received-attributes.txt"
 
@@ -270,6 +320,9 @@ python3 "$BASE/mock_upstream.py" "$MOCK_PORT" >"$BASE/mock.log" 2>&1 &
 MOCK_PID=$!
 python3 "$BASE/otlp_receiver.py" "$BASE/received-attributes.txt" "$OTLP_PORT" >"$BASE/receiver.log" 2>&1 &
 RECV_PID=$!
+: >"$BASE/openmeter-events.jsonl"
+python3 "$BASE/openmeter_receiver.py" "$BASE/openmeter-events.jsonl" "$OM_PORT" >"$BASE/openmeter.log" 2>&1 &
+OM_PID=$!
 sleep 1
 
 docker run -d --rm --name aigw-spend-dry --network host --user 65532:65532 \
@@ -286,75 +339,125 @@ done
 [ "$healthy" = "1" ] || { docker logs aigw-spend-dry 2>&1 | tail -20; fail "dry gateway never became healthy"; }
 note "dry gateway healthy on 127.0.0.1:$GW_PORT (image $IMAGE)"
 
-curl -sS -o "$BASE/completion.txt" --max-time 20 \
-    -H "Authorization: Bearer $TOKEN" -H "x-webfold-tenant: $TENANT" \
-    -H 'content-type: application/json' \
-    -d "{\"model\":\"$UPSTREAM_KEY\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}" \
-    "http://127.0.0.1:$GW_PORT/api/v1/chat/completions" || note "completion request returned non-zero"
-note "completion: $(grep -c '^data:' "$BASE/completion.txt") SSE data lines"
+call_gateway() {
+    local label=$1 content=$2 rid=$3 member=$4 max=$5
+    local args=(-sS -o "$BASE/$label.txt" --max-time "$max"
+        -H "Authorization: Bearer $TOKEN" -H "x-webfold-tenant: $TENANT"
+        -H "x-request-id: $rid" -H 'content-type: application/json')
+    if [ "$member" != "-" ]; then args+=(-H "x-ptyktos-member: $member"); fi
+    curl "${args[@]}" \
+        -d "{\"model\":\"$UPSTREAM_KEY\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}]}" \
+        "http://127.0.0.1:$GW_PORT/api/v1/chat/completions" \
+        || note "$label: client ended (expected for the disconnect shape)"
+    note "$label: $(grep -c '^data:' "$BASE/$label.txt" 2>/dev/null || true) SSE data lines"
+}
 
-curl -sS -o "$BASE/spend.json" --max-time 10 \
-    -H "Authorization: Bearer $TOKEN" -H "x-webfold-tenant: $TENANT" \
-    "http://127.0.0.1:$GW_PORT/api/v1/spend" || note "spend request returned non-zero"
+read_json() {
+    curl -sS -o "$1" --max-time 10 \
+        -H "Authorization: Bearer $TOKEN" -H "x-webfold-tenant: $TENANT" \
+        "http://127.0.0.1:$GW_PORT/api/v1/$2" || note "read $2 failed"
+}
 
-note "waiting for the batch span exporter"
+# The six review shapes, in order:
+#   usage + retry (same x-request-id)  -> G4: one event, one charge
+#   no usage chunk                    -> G5: labelled estimate, never a charge
+#   billing-stack-owned call          -> G1: recorded, not posted
+#   client disconnect mid-stream      -> G2: an event appended, the estimate cleared
+call_gateway usage-1 "usage" dry-A - 20
+sleep 1
+call_gateway usage-retry "usage" dry-A - 20
+sleep 1
+call_gateway no-usage "no-usage" dry-B - 20
+sleep 1
+call_gateway owned "usage" dry-C dry-member 20
+sleep 2
+read_json "$BASE/spend-after.json" spend
+read_json "$BASE/estimates-after.json" spend/estimates
+
+call_gateway disconnect "slow" dry-D - 2 &
+DISCONNECT_PID=$!
+sleep 1
+read_json "$BASE/estimates-mid.json" spend/estimates
+wait "$DISCONNECT_PID" 2>/dev/null
+sleep 2
+read_json "$BASE/spend-final.json" spend
+read_json "$BASE/estimates-final.json" spend/estimates
+
+note "waiting for the batch span exporter and the sink deliveries"
 sleep 12
 docker stop aigw-spend-dry >/dev/null 2>&1
 sleep 2
 
 echo "--- /spend rows (the fold) ---"
-python3 - "$BASE/spend.json" <<'PY'
+python3 - "$BASE/spend-after.json" "$BASE/spend-final.json" <<'PY'
 import json, sys
-rows = json.load(open(sys.argv[1]))
-print("rows: %d" % len(rows))
-for r in rows:
-    print("  tenant=%s key=%s model=%s day=%s events=%s cost_cents=%s estimated_cents=%s limit_cents=%s" % (
-        r.get("tenant"), r.get("key"), r.get("model"), r.get("day"), r.get("events"),
-        r.get("cost_cents"), r.get("estimated_cents"), r.get("limit_cents")))
+for label, path in (("after four calls", sys.argv[1]), ("final", sys.argv[2])):
+    rows = json.load(open(path))
+    print("%s: rows %d" % (label, len(rows)))
+    for r in rows:
+        print("  tenant=%s key=%s served=%s day=%s events=%s estimated_events=%s cost_cents=%s estimated_cents=%s" % (
+            r.get("tenant"), r.get("key"), r.get("model"), r.get("day"), r.get("events"),
+            r.get("estimated_events"), r.get("cost_cents"), r.get("estimated_cents")))
 PY
 
 echo "--- span attributes received (cost/tenant/model) ---"
 sort -u "$BASE/received-attributes.txt" | sed 's/^/  /'
 
-python3 - "$BASE/spend.json" "$BASE/received-attributes.txt" "$TENANT" <<'PY'
-import json, sys
-rows = json.load(open(sys.argv[1]))
-tenant = sys.argv[3]
+echo "--- the meter store (OpenMeter) received ---"
+wc -l <"$BASE/openmeter-events.jsonl" | sed 's/^/  CloudEvents: /'
+
+python3 - "$BASE/received-attributes.txt" <<'PY'
+import sys
 attrs = {}
-for line in open(sys.argv[2]):
+for line in open(sys.argv[1]):
     k, _, v = line.strip().partition("=")
     attrs.setdefault(k, []).append(v)
+cents = sorted(int(c) for c in attrs.get("gen_ai.usage.cost_estimate_cents", []))
+usd = sorted(round(float(u) * 100) for u in attrs.get("gen_ai.usage.cost_usd", []))
+if cents != usd:
+    print("FAIL: span cost_usd values %s do not match cost_estimate_cents %s" % (usd, cents))
+    sys.exit(1)
+print("PASS: every span cost_usd is its cost_estimate_cents / 100: %s" % cents)
+PY
+
+python3 - "$BASE/spend-after.json" "$BASE/spend-final.json" "$BASE/estimates-mid.json" "$BASE/estimates-final.json" "$BASE/openmeter-events.jsonl" <<'PY'
+import json, sys
+after = json.load(open(sys.argv[1]))
+final = json.load(open(sys.argv[2]))
+mid = json.load(open(sys.argv[3]))
+end = json.load(open(sys.argv[4]))
+delivered = [line for line in open(sys.argv[5]) if line.strip()]
 failures = []
-folded = sum(int(r.get("cost_cents") or 0) for r in rows)
-estimated = sum(int(r.get("estimated_cents") or 0) for r in rows)
-if not rows:
-    failures.append("the spend fold has no row for the tenant")
-if folded <= 0:
-    failures.append("the spend fold is empty (cost_cents = %s)" % folded)
-if estimated != 0:
-    failures.append("the provider sent usage, so no part of the fold may be estimated (got %s)" % estimated)
-usd = None
-if "gen_ai.usage.cost_usd" not in attrs:
-    failures.append("the span did not carry gen_ai.usage.cost_usd")
+a = after[0] if after else {}
+f = final[0] if final else {}
+if not after:
+    failures.append("no /spend row after the first four calls")
 else:
-    usd = float(attrs["gen_ai.usage.cost_usd"][-1])
-    if abs(usd - folded / 100.0) > 1e-9:
-        failures.append("cost_usd %s != cost_cents/100 %s" % (usd, folded / 100.0))
-if "gen_ai.usage.cost_estimate_cents" in attrs:
-    span_cents = int(attrs["gen_ai.usage.cost_estimate_cents"][-1])
-    if span_cents != folded:
-        failures.append("span cost_estimate_cents %s != spend fold %s" % (span_cents, folded))
+    if a.get("events") != 3:
+        failures.append("G4/G1/G5: events %s != 3 (the retry must not append; the no-usage and owned calls each do)" % a.get("events"))
+    if a.get("cost_cents") != 2:
+        failures.append("G5: cost_cents %s != 2 (the usage call + the owned call; the estimate is never charged)" % a.get("cost_cents"))
+    if a.get("estimated_events") != 1:
+        failures.append("G5: estimated_events %s != 1" % a.get("estimated_events"))
+    if not (a.get("estimated_cents") or 0) > 0:
+        failures.append("G5: the no-usage call is not labelled")
+if len(delivered) != 1:
+    failures.append("G1/G3: %d events delivered to the meter store, expected 1 (the direct usage call only)" % len(delivered))
+if not final:
+    failures.append("no /spend row at the end")
 else:
-    failures.append("the span did not carry gen_ai.usage.cost_estimate_cents")
-if attrs.get("gen_ai.usage.estimated", [None])[-1] not in (None, "false", "False"):
-    failures.append("the span says the cost is estimated although the provider sent usage")
-if attrs.get("webfold.tenant", [None])[-1] != tenant:
-    failures.append("the span tenant is not %s" % tenant)
+    if f.get("events") != 4:
+        failures.append("G2: events %s != 4 (the disconnect appends)" % f.get("events"))
+    if f.get("estimated_events") != 2:
+        failures.append("G2: estimated_events %s != 2" % f.get("estimated_events"))
+if not mid:
+    failures.append("G6: no estimate row while the stream was open")
+if any(not e.get("estimated") for e in mid):
+    failures.append("G6: an estimate row is not labelled estimated")
+if end:
+    failures.append("G2: the estimate projection is not empty after the disconnect: %s" % end)
 if failures:
     print("FAIL: " + "; ".join(failures))
     sys.exit(1)
-print("PASS: the /spend fold is %d cent and the span carried cost_usd %.2f for tenant %s"
-      % (folded, usd, tenant))
-if folded != 1:
-    print("NOTE: 10 measured tokens at 100 cents/1k price to 1 cent; the fold reads %d" % folded)
+print("PASS: six shapes - retry deduped, estimate uncharged and labelled, owned call not posted, disconnect finalized")
 PY

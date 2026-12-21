@@ -32,7 +32,10 @@
 //! ceiling it is measured against - it never writes anything. Append-only input, pure function,
 //! same answer every time: the `/spend` row is a projection, never a mutated counter.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
@@ -127,6 +130,12 @@ pub struct RatedUsageEvent {
     /// `true` when the provider sent no usage: the token count is the gateway's fallback and
     /// the cost is an ESTIMATE, explicitly unknown, never presented as a measured figure.
     pub estimated: bool,
+    /// The call came through the billing stack's own gateway proxy
+    /// (`webfold-saas-api`'s `src/ai_gateway.rs`, which records `llm.tokens` itself): the
+    /// gateway keeps the record but does not deliver it to the settlement meter, so the call
+    /// is billed once, by its owner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub billing_owned: bool,
     pub occurred_at: u64,
 }
 
@@ -181,6 +190,9 @@ pub struct SpendRow {
     pub served: ServedName,
     pub day: String,
     pub events: u64,
+    /// The part of `events` whose provider sent no usage and which is therefore NOT in
+    /// `cost_cents`: an estimate is never a charge.
+    pub estimated_events: u64,
     pub tokens_input: u64,
     pub tokens_output: u64,
     pub tokens_cached: u64,
@@ -191,9 +203,15 @@ pub struct SpendRow {
 }
 
 /// The append-only event log. Cheap to clone (Arc-shared); `append` is the only mutation.
+///
+/// With a path ([`Self::open`]) it is a durable local copy: every appended event is one JSON
+/// line, written and `fsync`ed before `append` returns, and a reopened log reads them back in
+/// order. That is what makes the fold recomputable after a restart; OpenMeter stays the billing
+/// record the settlement reads.
 #[derive(Clone, Default)]
 pub struct UsageEventLog {
     inner: Arc<Mutex<LogInner>>,
+    path: Option<Arc<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -207,6 +225,28 @@ impl UsageEventLog {
         Self::default()
     }
 
+    /// Open the log at `path`, reading every event already recorded there. A missing file is an
+    /// empty log; a malformed line is skipped (the rest of the record is still read).
+    pub fn open(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref().to_path_buf();
+        let inner = LogInner::default();
+        let log = Self {
+            inner: Arc::new(Mutex::new(inner)),
+            path: Some(Arc::new(path.clone())),
+        };
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let mut guard = log.inner.lock().unwrap_or_else(|p| p.into_inner());
+            for line in text.lines().filter(|line| !line.trim().is_empty()) {
+                if let Ok(event) = serde_json::from_str::<RatedUsageEvent>(line)
+                    && guard.seen.insert(event.request_id.clone())
+                {
+                    guard.events.push(event);
+                }
+            }
+        }
+        log
+    }
+
     /// Append `event` unless its request id is already recorded. `true` means this call is the
     /// one that recorded it (and therefore the one that may charge); `false` is a duplicate -
     /// the same request delivered twice does not double the spend.
@@ -214,6 +254,22 @@ impl UsageEventLog {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if !inner.seen.insert(event.request_id.clone()) {
             return false;
+        }
+        if let Some(path) = &self.path
+            && let Ok(line) = serde_json::to_string(&event)
+        {
+            let written = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path.as_ref())
+                .and_then(|mut file| {
+                    writeln!(file, "{line}")?;
+                    file.sync_data()
+                });
+            if let Err(error) = written {
+                // The in-memory record is kept; the durable copy is what failed.
+                tracing::warn!(error = %error, "usage event not written to the durable log");
+            }
         }
         inner.events.push(event);
         true
@@ -273,6 +329,7 @@ impl UsageEventLog {
                     served: event.served.clone(),
                     day,
                     events: 0,
+                    estimated_events: 0,
                     tokens_input: 0,
                     tokens_output: 0,
                     tokens_cached: 0,
@@ -284,9 +341,12 @@ impl UsageEventLog {
             row.tokens_input += u64::from(event.tokens_input);
             row.tokens_output += u64::from(event.tokens_output);
             row.tokens_cached += u64::from(event.tokens_cached);
-            row.cost_cents += event.cost_cents;
             if event.estimated {
+                // Labelled unknown: kept for visibility, never summed into the settled cost.
+                row.estimated_events += 1;
                 row.estimated_cents += event.cost_cents;
+            } else {
+                row.cost_cents += event.cost_cents;
             }
         }
         rows.into_values().collect()
@@ -480,12 +540,32 @@ impl UsageSink for OpenMeterSink {
     }
 }
 
-/// The log and the sink together: append first (the record), then deliver (best effort).
+/// The outcome of recording one event, for the caller's metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordOutcome {
+    /// The event was new (and therefore may be charged once).
+    pub new: bool,
+    /// The event needed no delivery, or the delivery succeeded.
+    pub delivered: bool,
+    /// The delivery failed and the event is in the outbox for a retry.
+    pub queued: bool,
+    /// The outbox was full: the oldest queued event was dropped (and counted).
+    pub dropped: bool,
+}
+
+/// How many undelivered events the outbox holds before the oldest is dropped.
+pub const OUTBOX_CAP: usize = 1024;
+
+/// The log and the sink together: append first (the record), then deliver (with a bounded
+/// outbox).
 #[derive(Clone)]
 pub struct UsageRecorder {
     pub log: UsageEventLog,
     pub estimates: EstimateProjection,
     sink: Arc<dyn UsageSink>,
+    outbox: Arc<Mutex<VecDeque<RatedUsageEvent>>>,
+    delivery_failures: Arc<AtomicU64>,
+    dropped: Arc<AtomicU64>,
 }
 
 impl UsageRecorder {
@@ -498,6 +578,9 @@ impl UsageRecorder {
             log,
             estimates,
             sink,
+            outbox: Arc::new(Mutex::new(VecDeque::new())),
+            delivery_failures: Arc::new(AtomicU64::new(0)),
+            dropped: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -510,28 +593,130 @@ impl UsageRecorder {
         )
     }
 
-    /// From the environment: the OpenMeter sink when `OPENMETER_URL` is set, else the null sink.
+    /// From the environment: the OpenMeter sink when `OPENMETER_URL` is set, else the null sink,
+    /// over the durable local log at `USAGE_EVENT_LOG` when that is set.
     pub fn from_env() -> Self {
         let sink: Arc<dyn UsageSink> = match OpenMeterSink::from_env() {
             Some(sink) => Arc::new(sink),
             None => Arc::new(NullSink),
         };
-        Self::new(UsageEventLog::new(), EstimateProjection::new(), sink)
+        let log = match std::env::var("USAGE_EVENT_LOG")
+            .ok()
+            .filter(|p| !p.is_empty())
+        {
+            Some(path) => UsageEventLog::open(path),
+            None => UsageEventLog::new(),
+        };
+        Self::new(log, EstimateProjection::new(), sink)
     }
 
     /// Record `event`: `true` when it was new (and therefore the caller charges once), `false`
-    /// when it was already recorded. A new event is delivered to the sink after the append.
+    /// when it was already recorded.
     pub fn record(&self, event: RatedUsageEvent) -> bool {
+        self.record_outcome(event).new
+    }
+
+    /// Record `event` and deliver it, keeping a bounded outbox on failure. An event that is an
+    /// estimate, or that the billing stack already owns, is kept in the log and never posted as
+    /// a charge.
+    pub fn record_outcome(&self, event: RatedUsageEvent) -> RecordOutcome {
         self.estimates.clear(&event.request_id);
         let new = self.log.append(event.clone());
-        if new && let Err(error) = self.sink.deliver(&event) {
-            tracing::warn!(error = %error, sink = self.sink.name(), "usage event not delivered");
+        let mut outcome = RecordOutcome {
+            new,
+            delivered: false,
+            queued: false,
+            dropped: false,
+        };
+        if !new {
+            return outcome;
         }
-        new
+        if event.estimated || event.billing_owned {
+            // Nothing is owed to the settlement meter: an estimate is an explicit unknown and
+            // a billing-stack-owned call is already metered by its owner. The event stays in
+            // the fold, labelled.
+            outcome.delivered = true;
+            return outcome;
+        }
+        match self.sink.deliver(&event) {
+            Ok(()) => outcome.delivered = true,
+            Err(error) => {
+                self.delivery_failures.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(error = %error, sink = self.sink.name(), "usage event delivery failed; queued for retry");
+                let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
+                if outbox.len() >= OUTBOX_CAP {
+                    outbox.pop_front();
+                    self.dropped.fetch_add(1, Ordering::Relaxed);
+                    outcome.dropped = true;
+                }
+                outbox.push_back(event);
+                outcome.queued = true;
+            }
+        }
+        outcome
+    }
+
+    /// Retry every queued delivery once. Returns how many are still queued. A caller (or a
+    /// timer in the serving process) can drain it without losing an event to a transient outage.
+    pub fn retry_pending(&self) -> usize {
+        let pending: Vec<RatedUsageEvent> = {
+            let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
+            outbox.drain(..).collect()
+        };
+        let mut still = VecDeque::new();
+        for event in pending {
+            if let Err(error) = self.sink.deliver(&event) {
+                tracing::warn!(error = %error, "usage event retry failed; kept in the outbox");
+                still.push_back(event);
+            }
+        }
+        let remaining = still.len();
+        let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
+        // Anything appended while the retry ran stays behind the retried ones.
+        still.append(&mut outbox);
+        *outbox = still;
+        remaining
+    }
+
+    pub fn outbox_len(&self) -> usize {
+        self.outbox.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    pub fn delivery_failures(&self) -> u64 {
+        self.delivery_failures.load(Ordering::Relaxed)
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
     pub fn sink_name(&self) -> &'static str {
         self.sink.name()
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub struct RecordingSink {
+    pub delivered: Arc<Mutex<Vec<RatedUsageEvent>>>,
+    pub fail: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(test)]
+impl UsageSink for RecordingSink {
+    fn name(&self) -> &'static str {
+        "recording"
+    }
+
+    fn deliver(&self, event: &RatedUsageEvent) -> Result<(), String> {
+        if self.fail.load(Ordering::Relaxed) {
+            return Err("recording sink refuses".to_string());
+        }
+        self.delivered
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(event.clone());
+        Ok(())
     }
 }
 
@@ -561,6 +746,7 @@ mod tests {
             price_version: Price::new(100, "USD").version(),
             cost_cents: cost,
             estimated: false,
+            billing_owned: false,
             occurred_at: 1_767_000_000,
         }
     }
@@ -615,8 +801,10 @@ mod tests {
         estimate.estimated = true;
         log.append(estimate);
         let row = &log.fold("acme", 100)[0];
-        assert_eq!(row.cost_cents, 3);
+        assert_eq!(row.cost_cents, 1, "the settled event only");
         assert_eq!(row.estimated_cents, 2, "only the unknown-usage event");
+        assert_eq!(row.estimated_events, 1);
+        assert_eq!(row.events, 2);
     }
 
     #[test]
@@ -653,5 +841,81 @@ mod tests {
         assert_eq!(ce["data"]["model"], "m");
         assert_eq!(ce["data"]["estimated"], false);
         assert_eq!(ce["data"]["price_version"], e.price_version);
+    }
+
+    fn recorder_with(sink: RecordingSink) -> UsageRecorder {
+        UsageRecorder::new(
+            UsageEventLog::new(),
+            EstimateProjection::new(),
+            Arc::new(sink),
+        )
+    }
+
+    #[test]
+    fn the_durable_log_reloads_its_fold() {
+        let dir = tempfile::Builder::new()
+            .prefix("item739-log")
+            .tempdir_in("target")
+            .expect("a scratch dir in the build cache");
+        let path = dir.path().join("events.jsonl");
+        {
+            let log = UsageEventLog::open(&path);
+            assert!(log.append(event("r1", "acme", "m", 10, 1)));
+            assert!(log.append(event("r2", "acme", "m", 20, 2)));
+            assert_eq!(log.total_cents("acme"), 3);
+        }
+        // A fresh process: the fold is recomputed from the durable copy.
+        let reopened = UsageEventLog::open(&path);
+        assert_eq!(reopened.len(), 2);
+        assert_eq!(reopened.total_cents("acme"), 3);
+        // And the idempotency survives the restart.
+        assert!(!reopened.append(event("r1", "acme", "m", 10, 1)));
+        assert_eq!(reopened.len(), 2);
+    }
+
+    #[test]
+    fn a_failed_delivery_is_queued_and_counted_then_retried() {
+        let sink = RecordingSink::default();
+        sink.fail.store(true, Ordering::Relaxed);
+        let recorder = recorder_with(sink.clone());
+        let outcome = recorder.record_outcome(event("r1", "acme", "m", 10, 1));
+        assert!(outcome.new && outcome.queued && !outcome.delivered);
+        assert_eq!(recorder.outbox_len(), 1, "kept for replay, not lost");
+        assert_eq!(recorder.delivery_failures(), 1);
+        assert_eq!(recorder.dropped(), 0);
+        assert_eq!(sink.delivered.lock().unwrap().len(), 0);
+
+        sink.fail.store(false, Ordering::Relaxed);
+        assert_eq!(recorder.retry_pending(), 0);
+        assert_eq!(recorder.outbox_len(), 0);
+        assert_eq!(sink.delivered.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_estimated_event_is_kept_but_never_delivered() {
+        let sink = RecordingSink::default();
+        let recorder = recorder_with(sink.clone());
+        let mut estimated = event("r1", "acme", "m", 20, 2);
+        estimated.estimated = true;
+        let outcome = recorder.record_outcome(estimated);
+        assert!(outcome.new && outcome.delivered, "nothing was owed");
+        assert_eq!(recorder.log.len(), 1, "the labelled event is the record");
+        assert_eq!(sink.delivered.lock().unwrap().len(), 0);
+        assert_eq!(recorder.log.fold("acme", 100)[0].cost_cents, 0);
+        assert_eq!(recorder.log.fold("acme", 100)[0].estimated_cents, 2);
+    }
+
+    #[test]
+    fn a_billing_owned_call_is_kept_but_not_delivered_and_a_direct_call_is() {
+        let sink = RecordingSink::default();
+        let recorder = recorder_with(sink.clone());
+        let mut owned = event("r1", "acme", "m", 10, 1);
+        owned.billing_owned = true;
+        recorder.record(owned);
+        recorder.record(event("r2", "acme", "m", 10, 1));
+        let delivered = sink.delivered.lock().unwrap();
+        assert_eq!(delivered.len(), 1, "only the direct call is posted");
+        assert_eq!(delivered[0].request_id, "r2");
+        assert_eq!(recorder.log.len(), 2, "both are in the gateway fold");
     }
 }
