@@ -1976,21 +1976,26 @@ mod tests {
             .clone()
     }
 
-    fn exported_span(request_id: &str) -> opentelemetry_sdk::export::trace::SpanData {
-        let spans = recorded_spans();
-        let found = {
-            let guard = spans.lock().unwrap();
-            guard
-                .iter()
-                .find(|span| {
-                    span.attributes.iter().any(|kv| {
-                        kv.key.as_str() == "webfold.request_id"
-                            && kv.value.as_str().as_ref() == request_id
-                    })
+    fn exported_spans(request_id: &str) -> Vec<opentelemetry_sdk::export::trace::SpanData> {
+        recorded_spans()
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|span| {
+                span.attributes.iter().any(|kv| {
+                    kv.key.as_str() == "webfold.request_id"
+                        && kv.value.as_str().as_ref() == request_id
                 })
-                .cloned()
-        };
-        found.unwrap_or_else(|| panic!("no exported span for request {request_id}"))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn exported_span(request_id: &str) -> opentelemetry_sdk::export::trace::SpanData {
+        exported_spans(request_id)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("no exported span for request {request_id}"))
     }
 
     fn int_attribute(span: &opentelemetry_sdk::export::trace::SpanData, key: &str) -> Option<i64> {
@@ -2098,6 +2103,75 @@ mod tests {
             double_attribute(&span, "gen_ai.usage.cost_usd"),
             None,
             "an estimate is never written as a cost"
+        );
+    }
+
+    /// The settled streamed span keeps its streamed marker: the cost attributes are shared
+    /// with the non-streamed path, but only a streamed response says so.
+    #[tokio::test]
+    async fn a_streamed_span_carries_the_streamed_marker() {
+        recorded_spans(); // the provider must be installed before the request makes a span
+        let (app, _calls, _metrics) =
+            build_streaming_spend_pipeline(100, 1000, &["abcd"], Some(one_token_usage()), true);
+        let (status, body, _) = send_chat_with(
+            app,
+            None,
+            Some("span-streamed-marker"),
+            chat_request_body("mock-model"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let span = exported_span("anonymous:span-streamed-marker");
+        assert_eq!(
+            bool_attribute(&span, "gen_ai.usage.streamed"),
+            Some(true),
+            "a streamed span must keep its streamed marker: {:?}",
+            span.attributes
+        );
+        let cents = int_attribute(&span, "gen_ai.usage.cost_estimate_cents")
+            .expect("the streamed span carries the meter's cents");
+        let usd = double_attribute(&span, "gen_ai.usage.cost_usd")
+            .expect("the streamed span carries the ledger's USD");
+        assert_eq!(usd, cents as f64 / 100.0);
+    }
+
+    /// A retry repeats the request id: the event is recorded once, so only one attempt's span
+    /// carries cost; the retry span carries the explicit dedupe label and no cost.
+    #[tokio::test]
+    async fn a_deduped_retry_span_carries_a_label_not_a_second_cost() {
+        recorded_spans(); // the provider must be installed before the request makes a span
+        let usage = Usage {
+            prompt_tokens: 6,
+            completion_tokens: 4,
+            total_tokens: 10,
+            ..Default::default()
+        };
+        let app = build_nonstream_spend_pipeline(usage);
+        let body = chat_request_body("mock-model");
+        send_chat_with(app.clone(), None, Some("span-dedupe"), body.clone()).await;
+        send_chat_with(app, None, Some("span-dedupe"), body).await;
+
+        let spans = exported_spans("anonymous:span-dedupe");
+        assert_eq!(spans.len(), 2, "one span per attempt");
+        let costed = spans
+            .iter()
+            .filter(|span| double_attribute(span, "gen_ai.usage.cost_usd").is_some())
+            .count();
+        assert_eq!(costed, 1, "one event, one charge, one cost-carrying span");
+        let deduped = spans
+            .iter()
+            .find(|span| bool_attribute(span, "gen_ai.usage.deduped") == Some(true))
+            .expect("the retry span is labelled deduped");
+        assert_eq!(
+            double_attribute(deduped, "gen_ai.usage.cost_usd"),
+            None,
+            "a deduped retry never carries a second cost"
+        );
+        assert_eq!(
+            int_attribute(deduped, "gen_ai.usage.cost_estimate_cents"),
+            None,
+            "a deduped retry never carries a second cost"
         );
     }
 

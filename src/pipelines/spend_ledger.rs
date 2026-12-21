@@ -184,7 +184,7 @@ impl SpendLedger {
         id: &BudgetId,
         completion: &ChatCompletion,
         metering: &CompletionMetering<'_>,
-        span: Option<&mut OtelTracer>,
+        mut span: Option<&mut OtelTracer>,
     ) -> Result<(), BudgetRefusal> {
         let request_id = metering.request_id;
         let provider = metering.provider;
@@ -224,6 +224,21 @@ impl SpendLedger {
             estimated,
             occurred_at: now_unix(),
         };
+        let outcome = self.recorder.record_outcome(event.clone());
+        app_metrics::record_usage_delivery(
+            &self.metrics,
+            false,
+            outcome.spilled,
+            self.recorder.outbox_len(),
+        );
+        if !outcome.new {
+            // The same request id is already recorded: no metric and no second charge, and the
+            // span carries the dedupe label instead of a cost it did not pay.
+            if let Some(span) = span.as_deref_mut() {
+                span.record_deduped_event(&event);
+            }
+            return Ok(());
+        }
         if let Some(span) = span {
             if event.estimated {
                 // An estimate is labelled, never written as a cost: the same rule the
@@ -232,17 +247,6 @@ impl SpendLedger {
             } else {
                 span.record_completion_event(&event);
             }
-        }
-        let outcome = self.recorder.record_outcome(event);
-        app_metrics::record_usage_delivery(
-            &self.metrics,
-            false,
-            outcome.spilled,
-            self.recorder.outbox_len(),
-        );
-        if !outcome.new {
-            // The same request id is already recorded: no metric and no second charge.
-            return Ok(());
         }
         app_metrics::record_usage_event(
             &self.metrics,

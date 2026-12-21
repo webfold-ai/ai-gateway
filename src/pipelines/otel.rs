@@ -243,7 +243,7 @@ impl OtelTracer {
     /// the event's identity and its explicit estimate label. The ledger and the span therefore
     /// read the same record, never two independently computed numbers.
     pub fn record_usage_event(&mut self, event: &crate::pipelines::usage_events::RatedUsageEvent) {
-        self.record_attributes(usage_attributes(
+        self.record_attributes(stream_attributes(
             &event.tenant,
             event.key.as_deref(),
             event.cost_cents,
@@ -252,8 +252,9 @@ impl OtelTracer {
     }
 
     /// Record the settled usage event on a NON-streamed serving span: the same cost attributes
-    /// as [`Self::record_usage_event`], from the same rated event and the same single
-    /// conversion - only the streamed marker is absent, because this response was not streamed.
+    /// as the streamed path (`usage_attributes` is what `stream_attributes` adds its marker to),
+    /// from the same rated event and the same single conversion - only the streamed marker is
+    /// absent, because this response was not streamed.
     pub fn record_completion_event(
         &mut self,
         event: &crate::pipelines::usage_events::RatedUsageEvent,
@@ -264,6 +265,24 @@ impl OtelTracer {
             event.cost_cents,
         ));
         self.record_event_identity(event);
+    }
+
+    /// Record a span whose event was already recorded under the same request id: its identity
+    /// and an explicit dedupe label, never a second cost. A retry is the same event, so its
+    /// span must not read as a second charge.
+    pub fn record_deduped_event(
+        &mut self,
+        event: &crate::pipelines::usage_events::RatedUsageEvent,
+    ) {
+        self.span
+            .set_attribute(KeyValue::new("webfold.tenant", event.tenant.clone()));
+        if let Some(lane) = &event.key {
+            self.span
+                .set_attribute(KeyValue::new("webfold.lane", lane.clone()));
+        }
+        self.record_event_identity(event);
+        self.span
+            .set_attribute(KeyValue::new("gen_ai.usage.deduped", true));
     }
 
     /// Record an event whose cost is an explicit UNKNOWN on the span: its identity and the
