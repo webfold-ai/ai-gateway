@@ -163,6 +163,13 @@ impl DeciderProvider {
                 (self.labels.get(class).cloned().unwrap_or_default(), "stop")
             }
             autofold::Decision::Deopt => (String::new(), "escalate"),
+            // autofold 0.1.1 widened `Decision` with TypeSafe's Score and Noul reads, which only
+            // `decide_score`/`decide_noul` produce; `decide` above yields the two arms above.
+            // Should one ever arrive here, escalate: the decider never guesses (same as `Deopt`).
+            autofold::Decision::Score { .. } | autofold::Decision::Noul { .. } => {
+                tracing::debug!(target: "decider", "Score/Noul from decide(); escalating");
+                (String::new(), "escalate")
+            }
         }
     }
 }
