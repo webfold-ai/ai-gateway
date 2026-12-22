@@ -44,7 +44,7 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
     middleware::Next,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 
 use crate::state::AppState;
@@ -82,7 +82,11 @@ pub struct Credential {
 /// Read `Authorization: Bearer <raw_key>` out of the request headers. Returns `None`
 /// when the header is absent or malformed; the middleware translates `None` into a 401.
 fn bearer_from_headers(headers: &HeaderMap) -> Option<&str> {
-    let header = headers.get(axum::http::header::AUTHORIZATION)?;
+    let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
+    let header = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
     let value = header.to_str().ok()?;
     let prefix = "Bearer ";
     if value.len() <= prefix.len() || !value.starts_with(prefix) {
@@ -103,136 +107,24 @@ pub fn valid_platform_tenant(tenant: &str) -> bool {
 
 /// The verified-tenant header the trusted platform proxy sends with its bearer.
 pub const TENANT_HEADER: &str = "x-webfold-tenant";
-/// The previous name of [`TENANT_HEADER`], accepted for ONE release and marked deprecated (response header
-/// [`DEPRECATION_HEADER`] on a response, on BOTH gates), through 0.11.x; refused from 0.12.0.
-pub const DEPRECATED_TENANT_HEADER: &str = "x-ptyktos-tenant";
-/// Set on a response when the caller used the deprecated tenant header.
-pub const DEPRECATION_HEADER: &str = "x-webfold-deprecation";
-pub const DEPRECATION_NOTICE: &str =
-    "x-ptyktos-tenant is deprecated: send x-webfold-tenant; the old name is accepted for one release";
+// Rejection only. Never treat a retired field as an absent identity.
+pub(crate) const RETIRED_TENANT_HEADER: &str = "x-ptyktos-tenant";
 
-/// The first release that no longer accepts [`DEPRECATED_TENANT_HEADER`] (major, minor, patch).
-pub const OLD_TENANT_HEADER_REMOVED_IN: (u32, u32, u32) = (0, 12, 0);
-/// The body of the 401 an old-header request gets once the header is removed.
-pub const OLD_HEADER_REMOVED_MESSAGE: &str = "x-ptyktos-tenant was removed in 0.12.0: send x-webfold-tenant";
-
-/// `major.minor.patch` of a version string; a `-pre-release` or `+build` suffix after the patch is
-/// ignored. `None` for anything else. `const` so a build can assert on its own version.
-pub const fn version_triplet(version: &str) -> Option<(u32, u32, u32)> {
-    let bytes = version.as_bytes();
-    let mut parts = [0u32; 3];
-    let (mut part, mut digits, mut i) = (0usize, 0usize, 0usize);
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c >= b'0' && c <= b'9' {
-            digits += 1;
-            if digits > 9 {
-                return None;
-            }
-            parts[part] = parts[part] * 10 + (c - b'0') as u32;
-        } else if c == b'.' {
-            if digits == 0 || part == 2 {
-                return None;
-            }
-            part += 1;
-            digits = 0;
-        } else if (c == b'-' || c == b'+') && part == 2 && digits > 0 {
-            break;
-        } else {
-            return None;
-        }
-        i += 1;
+/// Both HTTP stacks must validate the complete list, including opaque and repeated values.
+/// Absence is allowed only for table-backed API keys, whose tenant comes from configuration.
+pub(crate) fn tenant_claim<'a, E>(
+    retired: bool,
+    values: impl IntoIterator<Item = Result<&'a str, E>>,
+) -> Result<Option<&'a str>, ()> {
+    let mut values = values.into_iter();
+    let first = values.next();
+    if retired || values.next().is_some() {
+        return Err(());
     }
-    if part == 2 && digits > 0 { Some((parts[0], parts[1], parts[2])) } else { None }
-}
-
-/// Whether the deprecated tenant header is still accepted by a binary of this `version`: true before
-/// [`OLD_TENANT_HEADER_REMOVED_IN`], false from it. A version that cannot be read FAILS CLOSED (false).
-pub const fn old_header_accepted(version: &str) -> bool {
-    let Some((a, b, c)) = version_triplet(version) else { return false };
-    let (x, y, z) = OLD_TENANT_HEADER_REMOVED_IN;
-    a < x || (a == x && (b < y || (b == y && c < z)))
-}
-
-// The cutoff as a BUILD BREAKER: bumping this crate to 0.12.0 while the deprecated-header branch still exists
-// does not compile. To bump: delete DEPRECATED_TENANT_HEADER, the old arms of `platform_tenant_at`, the
-// deprecation marker in both gates and the rows marked `remove at 0.12.0` in the gate tests, then remove this assert.
-const _: () = assert!(
-    old_header_accepted(env!("CARGO_PKG_VERSION")),
-    "this crate is at or past the release that removes x-ptyktos-tenant (0.12.0), but the deprecated-header branch still exists: remove it (see the comment above this assert) before bumping the version"
-);
-
-/// What the two tenant headers (new, old) mean together. The transition rule is deliberately strict:
-/// a missing or invalid value, or two headers that disagree, never selects a tenant.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PlatformTenant {
-    /// The deprecated header was sent after the release that removed it ([`OLD_TENANT_HEADER_REMOVED_IN`]).
-    OldHeaderRemoved,
-    /// Neither header was present (or both were blank).
-    Missing,
-    /// A header was present but is not a valid tenant value.
-    Invalid,
-    /// Both headers were present and named different tenants: refused, never resolved to either.
-    Conflict,
-    /// The tenant, and whether it came ONLY from the deprecated header.
-    Tenant { tenant: String, deprecated: bool },
-}
-
-/// One tenant header as a gate saw it. "Present but unreadable" is NOT "absent": an opaque-bytes
-/// `x-webfold-tenant` must not let a valid `x-ptyktos-tenant` beside it through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TenantHeader<'a> {
-    /// No header of that name.
-    Absent,
-    /// Present, but not readable as text (not UTF-8 / not visible ASCII), or sent more than once
-    /// with different values. Refused.
-    Invalid,
-    /// The (trimmed) text of the header; a blank value is still `Text("")` and is refused later.
-    Text(&'a str),
-}
-
-impl<'a> TenantHeader<'a> {
-    /// From EVERY value sent under one header name, each as the gate's own `to_str()` result (axum
-    /// and servelet have different error types, hence the generic `E`). Any unreadable value, or two
-    /// values that differ, makes the header `Invalid`.
-    pub fn from_values<E>(values: impl IntoIterator<Item = Result<&'a str, E>>) -> Self {
-        let mut found: Option<&'a str> = None;
-        for value in values {
-            let Ok(text) = value else { return Self::Invalid };
-            let text = text.trim();
-            match found {
-                None => found = Some(text),
-                Some(previous) if previous == text => {}
-                Some(_) => return Self::Invalid,
-            }
-        }
-        found.map_or(Self::Absent, Self::Text)
-    }
-}
-
-/// Resolve the tenant for THIS binary's version: the old header is accepted before 0.12.0 and refused from it.
-pub fn platform_tenant(new: TenantHeader<'_>, old: TenantHeader<'_>) -> PlatformTenant {
-    platform_tenant_at(new, old, old_header_accepted(env!("CARGO_PKG_VERSION")))
-}
-
-/// Resolve the tenant from the new and the old header (already read from the request); `accept_old` is
-/// [`old_header_accepted`] of the running version (the gates read it from `AppState`). When it is false any
-/// request that carries the old header is refused as [`PlatformTenant::OldHeaderRemoved`], whatever the
-/// new header says.
-pub fn platform_tenant_at(new: TenantHeader<'_>, old: TenantHeader<'_>, accept_old: bool) -> PlatformTenant {
-    use TenantHeader::{Absent, Invalid, Text};
-    match (new, old) {
-        (Invalid, _) | (_, Invalid) => PlatformTenant::Invalid,
-        (_, Text(_)) if !accept_old => PlatformTenant::OldHeaderRemoved,
-        (Absent, Absent) => PlatformTenant::Missing,
-        (Text(n), Absent) if valid_platform_tenant(n) => PlatformTenant::Tenant { tenant: n.to_string(), deprecated: false },
-        (Absent, Text(o)) if valid_platform_tenant(o) => PlatformTenant::Tenant { tenant: o.to_string(), deprecated: true },
-        (Text(n), Text(o)) if n != o => {
-            if valid_platform_tenant(n) && valid_platform_tenant(o) { PlatformTenant::Conflict } else { PlatformTenant::Invalid }
-        }
-        // both present and equal: the new header is in use, nothing deprecated
-        (Text(n), Text(_)) if valid_platform_tenant(n) => PlatformTenant::Tenant { tenant: n.to_string(), deprecated: false },
-        _ => PlatformTenant::Invalid,
+    match first {
+        None => Ok(None),
+        Some(Ok(value)) if valid_platform_tenant(value) => Ok(Some(value)),
+        _ => Err(()),
     }
 }
 
@@ -343,8 +235,7 @@ pub struct AuthedCredential(pub Credential);
 /// * `API_KEY_SERVER_SECRET` + the YAML `api_keys` table: a raw key is HMAC-resolved
 ///   to its configured tenant and optional model allowlist.
 /// * `AI_GATEWAY_PLATFORM_TOKEN`: the trusted platform proxy presents this private
-///   bearer and the verified tenant in `x-webfold-tenant` (the previous name `x-ptyktos-tenant`
-///   is still accepted for ONE release and marked deprecated; if both are sent they must agree).
+///   bearer and exactly one verified tenant in `x-webfold-tenant`.
 ///   The tenant is accepted only for this mode; it is never trusted from an ordinary API-key request.
 ///
 /// Both modes fail closed. `/health` and `/api-docs/openapi.json` remain operator
@@ -362,52 +253,41 @@ pub async fn auth_middleware(
     }
 
     let raw_key = bearer_from_headers(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let mut deprecated_tenant_header = false;
+    let claim = tenant_claim(
+        request.headers().contains_key(RETIRED_TENANT_HEADER),
+        request
+            .headers()
+            .get_all(TENANT_HEADER)
+            .iter()
+            .map(|v| v.to_str()),
+    )
+    .map_err(|()| StatusCode::UNAUTHORIZED)?;
     let credential = if state
         .platform_token
         .as_deref()
         .is_some_and(|expected| ct_eq_hex(expected, raw_key))
     {
-        let header = |name: &str| TenantHeader::from_values(request.headers().get_all(name).iter().map(|value| value.to_str()));
-        let (tenant, deprecated) = match platform_tenant_at(
-            header(TENANT_HEADER),
-            header(DEPRECATED_TENANT_HEADER),
-            state.accept_deprecated_tenant_header,
-        ) {
-            PlatformTenant::Tenant { tenant, deprecated } => (tenant, deprecated),
-            PlatformTenant::OldHeaderRemoved => {
-                tracing::warn!(header = DEPRECATED_TENANT_HEADER, "{OLD_HEADER_REMOVED_MESSAGE}");
-                return Ok((StatusCode::UNAUTHORIZED, OLD_HEADER_REMOVED_MESSAGE).into_response());
-            }
-            _ => return Err(StatusCode::UNAUTHORIZED),
-        };
-        deprecated_tenant_header = deprecated;
         Credential {
-            tenant_id: tenant,
+            tenant_id: claim.ok_or(StatusCode::UNAUTHORIZED)?.to_owned(),
             allowed_models: None,
         }
     } else {
         // Per-request HMAC of the raw key. The server secret lives in
         // `AppState.api_keys_secret`; this is one HMAC plus one hashmap lookup.
-        state
+        let resolved = state
             .api_keys
             .resolve(raw_key, &state.api_keys_secret)
-            .ok_or(StatusCode::UNAUTHORIZED)?
-            .clone()
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        if claim.is_some_and(|tenant| tenant != resolved.tenant_id) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        resolved.clone()
     };
 
     request
         .extensions_mut()
         .insert(AuthedCredential(credential));
-    let mut response = next.run(request).await;
-    if deprecated_tenant_header {
-        tracing::warn!(header = DEPRECATED_TENANT_HEADER, "deprecated tenant header used; send {TENANT_HEADER}");
-        response.headers_mut().insert(
-            axum::http::HeaderName::from_static(DEPRECATION_HEADER),
-            axum::http::HeaderValue::from_static(DEPRECATION_NOTICE),
-        );
-    }
-    Ok(response)
+    Ok(next.run(request).await)
 }
 
 #[cfg(test)]
@@ -513,119 +393,140 @@ pub(crate) mod tests {
         assert_eq!(cred.tenant_id, "tenant-a");
     }
 
-    /// Text values only (no unreadable bytes): the pure resolver.
-    fn from_text<'a>(new: Option<&'a str>, old: Option<&'a str>) -> PlatformTenant {
-        let one = |v: Option<&'a str>| v.map_or(TenantHeader::Absent, TenantHeader::Text);
-        platform_tenant(one(new), one(old))
-    }
-
-    #[test]
-    fn the_new_tenant_header_alone_selects_the_tenant_without_a_deprecation() {
-        assert_eq!(
-            from_text(Some("tenant-a"), None),
-            PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: false }
-        );
-    }
-
-    #[test]
-    fn the_old_tenant_header_alone_still_works_and_is_marked_deprecated() {
-        assert_eq!(
-            from_text(None, Some("tenant-a")),
-            PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: true }
-        );
-    }
-
-    #[test]
-    fn both_headers_that_agree_use_the_new_one_without_a_deprecation() {
-        assert_eq!(
-            from_text(Some("tenant-a"), Some("tenant-a")),
-            PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: false }
-        );
-    }
-
-    #[test]
-    fn both_headers_that_disagree_are_refused_and_resolve_to_neither_tenant() {
-        assert_eq!(from_text(Some("tenant-a"), Some("tenant-b")), PlatformTenant::Conflict);
-        assert_eq!(from_text(Some("tenant-b"), Some("tenant-a")), PlatformTenant::Conflict);
-    }
-
-    #[test]
-    fn neither_header_selects_nothing_and_a_blank_one_is_invalid() {
-        assert_eq!(from_text(None, None), PlatformTenant::Missing);
-        assert_eq!(from_text(Some("  "), Some("")), PlatformTenant::Invalid);
-        // a blank new header is not rescued by a valid old one
-        assert_eq!(from_text(Some(""), Some("tenant-a")), PlatformTenant::Invalid);
-    }
-
-    #[test]
-    fn an_invalid_value_in_either_header_is_refused() {
-        assert_eq!(from_text(Some("bad tenant"), None), PlatformTenant::Invalid);
-        assert_eq!(from_text(None, Some("tenant/other")), PlatformTenant::Invalid);
-        assert_eq!(from_text(Some("tenant-a"), Some("bad tenant")), PlatformTenant::Invalid);
-        // an invalid new header is not rescued by a valid old one
-        assert_eq!(from_text(Some("bad tenant"), Some("tenant-a")), PlatformTenant::Invalid);
-    }
-
-    #[test]
-    fn a_present_but_unreadable_header_is_invalid_not_absent() {
-        // from_values: any unreadable value makes the header Invalid; two different values do too
-        let ok = |s| Ok::<&str, ()>(s);
-        assert_eq!(TenantHeader::from_values::<()>([]), TenantHeader::Absent);
-        assert_eq!(TenantHeader::from_values([ok(" tenant-a ")]), TenantHeader::Text("tenant-a"));
-        assert_eq!(TenantHeader::from_values([ok("tenant-a"), ok("tenant-a")]), TenantHeader::Text("tenant-a"));
-        assert_eq!(TenantHeader::from_values([ok("tenant-a"), ok("tenant-b")]), TenantHeader::Invalid);
-        assert_eq!(TenantHeader::from_values([ok("tenant-a"), Err(())]), TenantHeader::Invalid);
-        assert_eq!(TenantHeader::from_values([Err::<&str, ()>(())]), TenantHeader::Invalid);
-        // and the resolver refuses it whichever header carries it, whatever the other header says
-        assert_eq!(platform_tenant(TenantHeader::Invalid, TenantHeader::Text("tenant-a")), PlatformTenant::Invalid);
-        assert_eq!(platform_tenant(TenantHeader::Text("tenant-a"), TenantHeader::Invalid), PlatformTenant::Invalid);
-        assert_eq!(platform_tenant(TenantHeader::Invalid, TenantHeader::Invalid), PlatformTenant::Invalid);
-    }
-
-    /// The cases BOTH gates must agree on. `expect`: `Some((tenant, deprecated))` = admitted as that
-    /// tenant (deprecated = only the old header was used); `None` = refused with 401.
-    #[allow(dead_code)]
+    /// Both HTTP gates run these requests through their actual middleware.
     pub(crate) struct GateCase {
         pub name: &'static str,
         pub headers: &'static [(&'static str, &'static [u8])],
-        pub expect: Option<(&'static str, bool)>,
+        pub expect: Option<&'static str>,
     }
 
-    impl GateCase {
-        /// What the same request gets from 0.12.0 on: anything that carries the old header is refused
-        /// (a request without it is unchanged). remove at 0.12.0 together with the old-header branch.
-        #[allow(dead_code)]
-        pub fn after_cutoff(&self) -> Option<(&'static str, bool)> {
-            if self.headers.iter().any(|(name, _)| *name == DEPRECATED_TENANT_HEADER) { None } else { self.expect }
-        }
-    }
-
-    #[allow(dead_code)]
     pub(crate) const GATE_CASES: &[GateCase] = &[
-        GateCase { name: "new header only", headers: &[("x-webfold-tenant", b"tenant-a")], expect: Some(("tenant-a", false)) },
-        GateCase { name: "old header only", headers: &[("x-ptyktos-tenant", b"tenant-a")], expect: Some(("tenant-a", true)) },
-        GateCase { name: "both agree", headers: &[("x-webfold-tenant", b"tenant-a"), ("x-ptyktos-tenant", b"tenant-a")], expect: Some(("tenant-a", false)) },
-        GateCase { name: "both disagree", headers: &[("x-webfold-tenant", b"tenant-a"), ("x-ptyktos-tenant", b"tenant-b")], expect: None },
-        GateCase { name: "neither", headers: &[], expect: None },
-        GateCase { name: "invalid new", headers: &[("x-webfold-tenant", b"bad tenant")], expect: None },
-        GateCase { name: "invalid old", headers: &[("x-ptyktos-tenant", b"tenant/other")], expect: None },
-        GateCase { name: "blank new, valid old", headers: &[("x-webfold-tenant", b" "), ("x-ptyktos-tenant", b"tenant-a")], expect: None },
-        GateCase { name: "opaque-bytes new, valid old", headers: &[("x-webfold-tenant", b"\xff\xfe"), ("x-ptyktos-tenant", b"tenant-a")], expect: None },
-        GateCase { name: "valid new, opaque-bytes old", headers: &[("x-webfold-tenant", b"tenant-a"), ("x-ptyktos-tenant", b"\xff\xfe")], expect: None },
-        GateCase { name: "opaque-bytes new alone", headers: &[("x-webfold-tenant", b"\xff\xfe")], expect: None },
-        GateCase { name: "new header repeated, same value", headers: &[("x-webfold-tenant", b"tenant-a"), ("x-webfold-tenant", b"tenant-a")], expect: Some(("tenant-a", false)) },
-        GateCase { name: "new header repeated, different values", headers: &[("x-webfold-tenant", b"tenant-a"), ("x-webfold-tenant", b"tenant-b")], expect: None },
-        GateCase { name: "old header repeated, different values", headers: &[("x-ptyktos-tenant", b"tenant-a"), ("x-ptyktos-tenant", b"tenant-b")], expect: None },
+        GateCase {
+            name: "new header only",
+            headers: &[("x-webfold-tenant", b"tenant-a")],
+            expect: Some("tenant-a"),
+        },
+        GateCase {
+            name: "old header only",
+            headers: &[("x-ptyktos-tenant", b"tenant-a")],
+            expect: None,
+        },
+        GateCase {
+            name: "both agree",
+            headers: &[
+                ("x-webfold-tenant", b"tenant-a"),
+                ("x-ptyktos-tenant", b"tenant-a"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "both disagree",
+            headers: &[
+                ("x-webfold-tenant", b"tenant-a"),
+                ("x-ptyktos-tenant", b"tenant-b"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "joined values",
+            headers: &[("x-webfold-tenant", b"a,b")],
+            expect: None,
+        },
+        GateCase {
+            name: "blank",
+            headers: &[("x-webfold-tenant", b"")],
+            expect: None,
+        },
+        GateCase {
+            name: "two bearers",
+            headers: &[
+                ("authorization", b"Bearer other"),
+                ("x-webfold-tenant", b"a"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "neither",
+            headers: &[],
+            expect: None,
+        },
+        GateCase {
+            name: "invalid new",
+            headers: &[("x-webfold-tenant", b"bad tenant")],
+            expect: None,
+        },
+        GateCase {
+            name: "invalid old",
+            headers: &[("x-ptyktos-tenant", b"tenant/other")],
+            expect: None,
+        },
+        GateCase {
+            name: "blank new, valid old",
+            headers: &[
+                ("x-webfold-tenant", b" "),
+                ("x-ptyktos-tenant", b"tenant-a"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "opaque-bytes new, valid old",
+            headers: &[
+                ("x-webfold-tenant", b"\xff\xfe"),
+                ("x-ptyktos-tenant", b"tenant-a"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "valid new, opaque-bytes old",
+            headers: &[
+                ("x-webfold-tenant", b"tenant-a"),
+                ("x-ptyktos-tenant", b"\xff\xfe"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "opaque-bytes new alone",
+            headers: &[("x-webfold-tenant", b"\xff\xfe")],
+            expect: None,
+        },
+        GateCase {
+            name: "new header repeated, same value",
+            headers: &[
+                ("x-webfold-tenant", b"tenant-a"),
+                ("x-webfold-tenant", b"tenant-a"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "new header repeated, different values",
+            headers: &[
+                ("x-webfold-tenant", b"tenant-a"),
+                ("x-webfold-tenant", b"tenant-b"),
+            ],
+            expect: None,
+        },
+        GateCase {
+            name: "old header repeated, different values",
+            headers: &[
+                ("x-ptyktos-tenant", b"tenant-a"),
+                ("x-ptyktos-tenant", b"tenant-b"),
+            ],
+            expect: None,
+        },
     ];
 
     const TEST_PLATFORM_TOKEN: &str = "platform-token-for-gate-tests";
 
-    /// `accept_old`: the version decision the gates read (true = before 0.12.0, false = from it).
-    pub(crate) fn state_with_platform_token(accept_old: bool) -> Arc<AppState> {
-        let config = crate::types::GatewayConfig { api_keys: vec![], general: None, providers: vec![], models: vec![], pipelines: vec![] };
+    pub(crate) fn state_with_platform_token() -> Arc<AppState> {
+        let config = crate::types::GatewayConfig {
+            api_keys: vec![],
+            general: None,
+            providers: vec![],
+            models: vec![],
+            pipelines: vec![],
+        };
         let mut state = AppState::new(config).expect("app state");
         state.platform_token = Some(TEST_PLATFORM_TOKEN.to_string());
-        state.accept_deprecated_tenant_header = accept_old;
         Arc::new(state)
     }
 
@@ -633,94 +534,40 @@ pub(crate) mod tests {
     async fn the_axum_gate_follows_the_tenant_header_table() {
         use axum::{Router, body::Body, middleware::from_fn_with_state, routing::get};
         use tower::ServiceExt;
-        // the same table twice: inside the window (before 0.12.0) and after the cutoff (from 0.12.0)
-        for (accept_old, when) in [(true, "window"), (false, "after the 0.12.0 cutoff")] {
-          for case in GATE_CASES {
-            let expect = if accept_old { case.expect } else { case.after_cutoff() };
-            let state = state_with_platform_token(accept_old);
+        for case in GATE_CASES {
+            let state = state_with_platform_token();
             let app = Router::new()
                 .route(
                     "/api/v1/ping",
-                    get(|axum::Extension(AuthedCredential(c)): axum::Extension<AuthedCredential>| async move { c.tenant_id }),
+                    get(
+                        |axum::Extension(AuthedCredential(c)): axum::Extension<
+                            AuthedCredential,
+                        >| async move { c.tenant_id },
+                    ),
                 )
                 .layer(from_fn_with_state(state, auth_middleware));
-            let mut req = axum::http::Request::builder().uri("/api/v1/ping").header("authorization", format!("Bearer {TEST_PLATFORM_TOKEN}"));
+            let mut req = axum::http::Request::builder()
+                .uri("/api/v1/ping")
+                .header("authorization", format!("Bearer {TEST_PLATFORM_TOKEN}"));
             for (name, value) in case.headers {
-                req = req.header(*name, axum::http::HeaderValue::from_bytes(value).expect("header bytes"));
+                req = req.header(
+                    *name,
+                    axum::http::HeaderValue::from_bytes(value).expect("header bytes"),
+                );
             }
-            let response = app.oneshot(req.body(Body::empty()).expect("request")).await.expect("response");
-            let marker = response.headers().get(DEPRECATION_HEADER).is_some();
-            match expect {
-                Some((tenant, deprecated)) => {
-                    assert_eq!(response.status(), StatusCode::OK, "axum gate ({when}), {}", case.name);
-                    assert_eq!(marker, deprecated, "axum gate deprecation marker ({when}), {}", case.name);
-                    let body = axum::body::to_bytes(response.into_body(), 1024).await.expect("body");
-                    assert_eq!(&body[..], tenant.as_bytes(), "axum gate tenant ({when}), {}", case.name);
-                }
-                None => {
-                    assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "axum gate ({when}), {}", case.name);
-                    assert!(!marker, "a refused request carries no deprecation marker ({when}), {}", case.name);
-                    // after the cutoff a well-formed old header is refused WITH the named reason
-                    if !accept_old && matches!(case.name, "old header only" | "both agree") {
-                        let body = axum::body::to_bytes(response.into_body(), 1024).await.expect("body");
-                        assert_eq!(&body[..], OLD_HEADER_REMOVED_MESSAGE.as_bytes(), "axum gate names the removal ({when}), {}", case.name);
-                    }
-                }
+            let response = app
+                .oneshot(req.body(Body::empty()).expect("request"))
+                .await
+                .expect("response");
+            if let Some(tenant) = case.expect {
+                assert_eq!(response.status(), StatusCode::OK, "{}", case.name);
+                let body = axum::body::to_bytes(response.into_body(), 1024)
+                    .await
+                    .expect("body");
+                assert_eq!(&body[..], tenant.as_bytes(), "{}", case.name);
+            } else {
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{}", case.name);
             }
-          }
         }
-    }
-
-    #[test]
-    fn the_old_header_cutoff_is_0_12_0() {
-        // inside the window
-        assert!(old_header_accepted("0.10.1"));
-        assert!(old_header_accepted("0.11.0"));
-        assert!(old_header_accepted("0.11.9"), "0.11.9 still accepts the old header");
-        assert!(old_header_accepted("0.11.99-rc.1"), "a pre-release suffix after the patch is ignored");
-        assert!(old_header_accepted("0.11.9+build5"));
-        // from the cutoff on
-        assert!(!old_header_accepted("0.12.0"), "0.12.0 refuses the old header");
-        assert!(!old_header_accepted("0.12.1"));
-        assert!(!old_header_accepted("0.13.0-rc.1"));
-        assert!(!old_header_accepted("1.0.0"));
-        // a version that cannot be read fails closed
-        for bad in ["", "x", "0.12", "0.11", "0.11.9.1", "-1.0.0", "0..1", "0.11.", "v0.11.9", "0.11.9x", "0.11.9999999999"] {
-            assert_eq!(version_triplet(bad), None, "'{bad}'");
-            assert!(!old_header_accepted(bad), "'{bad}' is not a readable version: the old header is refused");
-        }
-        assert_eq!(version_triplet("0.11.9"), Some((0, 11, 9)));
-        assert_eq!(version_triplet("12.0.100-alpha"), Some((12, 0, 100)));
-        assert_eq!(OLD_TENANT_HEADER_REMOVED_IN, (0, 12, 0));
-    }
-
-    /// The same cutoff as a TEST (the const assert above makes it a build error first): a crate at or past
-    /// 0.12.0 must not still carry the deprecated-header branch.
-    #[test]
-    fn a_version_at_the_cutoff_cannot_still_carry_the_deprecated_branch() {
-        let version = env!("CARGO_PKG_VERSION");
-        assert!(
-            old_header_accepted(version),
-            "version {version} is at or past 0.12.0 but the deprecated x-ptyktos-tenant branch still exists: remove it before bumping"
-        );
-        assert_eq!(AppState::new(crate::types::GatewayConfig { api_keys: vec![], general: None, providers: vec![], models: vec![], pipelines: vec![] })
-            .expect("app state").accept_deprecated_tenant_header, old_header_accepted(version), "AppState carries this version's decision");
-    }
-
-    #[test]
-    fn after_the_cutoff_any_request_with_the_old_header_is_refused_by_name() {
-        use TenantHeader::{Absent, Invalid, Text};
-        let at = |new, old| platform_tenant_at(new, old, false);
-        assert_eq!(at(Absent, Text("tenant-a")), PlatformTenant::OldHeaderRemoved);
-        assert_eq!(at(Text("tenant-a"), Text("tenant-a")), PlatformTenant::OldHeaderRemoved);
-        assert_eq!(at(Text("tenant-a"), Text("tenant-b")), PlatformTenant::OldHeaderRemoved);
-        // the new header alone still works, nothing deprecated
-        assert_eq!(at(Text("tenant-a"), Absent), PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: false });
-        assert_eq!(at(Absent, Absent), PlatformTenant::Missing);
-        // an unreadable value is still Invalid, and takes precedence
-        assert_eq!(at(Invalid, Text("tenant-a")), PlatformTenant::Invalid);
-        assert_eq!(at(Text("tenant-a"), Invalid), PlatformTenant::Invalid);
-        // and before the cutoff the same inputs are accepted as before
-        assert_eq!(platform_tenant_at(Absent, Text("tenant-a"), true), PlatformTenant::Tenant { tenant: "tenant-a".into(), deprecated: true });
     }
 }

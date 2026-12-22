@@ -9,11 +9,14 @@
 //!
 //! A dirty tree is reported as `uncommitted tree`, never as the bare commit.
 
+mod tenant_cutoff;
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 fn is_sha(s: &str) -> bool {
@@ -21,6 +24,9 @@ fn is_sha(s: &str) -> bool {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=tenant-callers.tsv");
+    tenant_cutoff::check(env!("CARGO_PKG_VERSION"), tenant_cutoff::INVENTORY)
+        .expect("tenant caller release gate");
     println!("cargo:rerun-if-env-changed=HUB_GIT_SHA");
     println!("cargo:rerun-if-env-changed=HUB_GIT_DIRTY");
     // Re-evaluate the stamp on EVERY build. Watching only .git/HEAD and .git/index left a stale "clean" stamp behind when a tracked
@@ -30,7 +36,10 @@ fn main() {
     // dependencies are not rebuilt). Docker and CI builds start from a fresh tree anyway.
     println!("cargo:rerun-if-changed=.hub-stamp-always-rerun");
 
-    let from_env = std::env::var("HUB_GIT_SHA").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let from_env = std::env::var("HUB_GIT_SHA")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let (sha, tree) = if let Some(sha) = from_env {
         let tree = match std::env::var("HUB_GIT_DIRTY").as_deref() {
             Ok("1") => "uncommitted tree",
@@ -48,12 +57,26 @@ fn main() {
     } else {
         ("unknown".to_string(), "unknown")
     };
-    let sha = if is_sha(&sha) { sha.to_ascii_lowercase() } else { "unknown".to_string() };
-    let short: String = if sha == "unknown" { "unknown".to_string() } else { sha.chars().take(12).collect() };
+    let sha = if is_sha(&sha) {
+        sha.to_ascii_lowercase()
+    } else {
+        "unknown".to_string()
+    };
+    let short: String = if sha == "unknown" {
+        "unknown".to_string()
+    } else {
+        sha.chars().take(12).collect()
+    };
     // The cargo profile this binary is built with: `release` or `debug`, and its opt-level. The stack refuses to accept
     // an image whose binary is not `profile release` (the deployed hub was once an unoptimised debug build).
-    let profile = std::env::var("PROFILE").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".to_string());
-    let opt = std::env::var("OPT_LEVEL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".to_string());
+    let profile = std::env::var("PROFILE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let opt = std::env::var("OPT_LEVEL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=HUB_PROFILE={profile}");
     println!("cargo:rustc-env=HUB_OPT_LEVEL={opt}");
     println!("cargo:rustc-env=HUB_GIT_SHA={sha}");

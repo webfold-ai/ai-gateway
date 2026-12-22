@@ -9,7 +9,7 @@
  * Everything is an environment variable so nothing is baked in:
  *   AI_GATEWAY_URL    default http://10.0.63.10:3111/api/v1
  *   AI_GATEWAY_TOKEN  the bearer (gateway's AI_GATEWAY_PLATFORM_TOKEN)
- *   AI_GATEWAY_TENANT default "twn" (sent as x-ptyktos-tenant; required in platform-token mode)
+ *   AI_GATEWAY_TENANT default "twn" (sent as x-webfold-tenant; required in platform-token mode)
  *   AI_GATEWAY_MODELS comma-separated ids; default "minimax/minimax-m3"
  */
 // Drop this in a runtime's extension directory (`~/.pi/agent/extensions/aigw/index.ts` for pi)
@@ -31,7 +31,7 @@ export default function (pi: ExtensionAPI) {
 		baseUrl: URL_BASE,
 		apiKey: TOKEN,
 		api: "openai-completions",
-		headers: { "x-ptyktos-tenant": TENANT },
+		headers: { "x-webfold-tenant": TENANT },
 		models: IDS.map((id) => ({
 			id,
 			name: id,
