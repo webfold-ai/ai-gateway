@@ -1056,8 +1056,8 @@ dependencies = [
 
 [[package]]
 name = "biota-metrics"
-version = "0.1.0"
-source = "git+https://github.com/webfold-ai/biota?branch=main#6df52f27f44a84564881176b987d67e3b13caa54"
+version = "0.2.0"
+source = "git+https://github.com/webfold-ai/biota?tag=v0.2.0#9ad536f7a03e895e415b66b9491196f250fe7b15"
 
 [[package]]
 name = "bit-set"
