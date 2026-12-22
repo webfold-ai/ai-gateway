@@ -99,14 +99,14 @@ wirefold = { git = "https://github.com/webfold-ai/wirefold", tag = "v0.2.1", fea
 # guardfold in the graph. `verdict-consult` names wirefold at tag v0.2.1 (the tag this manifest names).
 guardfold = { git = "https://github.com/webfold-ai/guardfold", tag = "v0.1.2", features = ["verdict-consult"] }
 # The decision arm: `AutoUnit::distill` + `decide` -> `Decision::{FastPath, Deopt}`. The tag verdict v0.1.1 resolves.
-autofold = { git = "https://github.com/webfold-ai/autofold", tag = "v0.1.1" }
+autofold = { git = "https://github.com/webfold-ai/autofold", tag = "v0.1.2" }
 
 # relayfold: upstream selection, load balancing and health for the provider pool (RFC 0023 section 3.1).
 # Pinned by tag at the first-party URL: v0.3.0 is the tag on the wirefold line, so the rev pin and the old
 # org URL are both gone from this manifest. The version at the tag is the one cargo writes in the lock.
 relayfold = { git = "https://github.com/webfold-ai/relayfold", tag = "v0.3.0", package = "relayfold" }
 # webfold-ai/talon: the platform-native rule form (SecRule), used by the supplemental prompt-injection signal.
-talon = { git = "https://github.com/webfold-ai/talon", tag = "v0.1.3" }
+talon = { git = "https://github.com/webfold-ai/talon", tag = "v0.2.0" }
 
 
 # Phase 2.5 slice 2/2 — dialkey publishing mirrors fleet-daemon/src/main.rs
