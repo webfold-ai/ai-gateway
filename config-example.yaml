@@ -15,6 +15,11 @@ providers:
     # or use environment variable
     api_key: ${OPENAI_API_KEY}
     base_url: "optional base url. If not provided, defaults to https://api.openai.com/v1"
+    # Operator-only optional wire dialect for an approved OpenAI-compatible origin
+    # (e.g. a private Xinference service configured with its actual /v1 base URL).
+    # Default OpenAI remains max_completion_tokens. No model is installed by this option.
+    # chat_token_limit_field: max_tokens
+
 
   # Anthropic configuration
   - key: anthropic
