@@ -23,30 +23,40 @@ struct OpenAIChatCompletionRequest {
     reasoning_effort: Option<String>,
 }
 
+/// Map the existing caller limit onto exactly one provider-specific wire field.
+fn chat_token_limits(
+    max_completion_tokens: Option<u32>,
+    max_tokens: Option<u32>,
+    field: Option<&str>,
+) -> Result<(Option<u32>, Option<u32>), ()> {
+    let limit = max_completion_tokens.filter(|v| *v > 0).or(max_tokens.filter(|v| *v > 0));
+    match field {
+        None | Some("max_completion_tokens") => Ok((limit, None)),
+        Some("max_tokens") => Ok((None, limit)),
+        Some(_) => Err(()),
+    }
+}
+
 impl From<ChatCompletionRequest> for OpenAIChatCompletionRequest {
-    fn from(mut base: ChatCompletionRequest) -> Self {
+    fn from(base: ChatCompletionRequest) -> Self {
+        Self::for_provider(base, None).expect("default token limit field")
+    }
+}
+
+impl OpenAIChatCompletionRequest {
+    fn for_provider(mut base: ChatCompletionRequest, field: Option<&str>) -> Result<Self, ()> {
         let reasoning_effort = base
             .reasoning_effort
             .take()
             .or_else(|| base.reasoning.as_ref().and_then(|r| r.to_openai_effort()));
-
-        // Handle max_completion_tokens logic - use max_completion_tokens if provided and > 0,
-        // otherwise fall back to max_tokens
-        base.max_completion_tokens = match (base.max_completion_tokens, base.max_tokens) {
-            (Some(v), _) if v > 0 => Some(v),
-            (_, Some(v)) if v > 0 => Some(v),
-            _ => None,
-        };
-
-        base.max_tokens = None;
-
-        // Remove reasoning field from base request since OpenAI uses reasoning_effort
+        (base.max_completion_tokens, base.max_tokens) =
+            chat_token_limits(base.max_completion_tokens, base.max_tokens, field)?;
+        // Remove reasoning field from base request since OpenAI uses reasoning_effort.
         base.reasoning = None;
-
-        Self {
+        Ok(Self {
             base,
             reasoning_effort,
-        }
+        })
     }
 }
 
@@ -110,7 +120,12 @@ impl Provider for OpenAIProvider {
         }
 
         // Convert to OpenAI-specific request format
-        let openai_request = OpenAIChatCompletionRequest::from(payload.clone());
+        let field = self.config.params.get("chat_token_limit_field").map(String::as_str);
+        let openai_request = OpenAIChatCompletionRequest::for_provider(payload.clone(), field)
+            .map_err(|_| {
+                warn!("unsupported configured OpenAI-compatible token limit field");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?;
 
         if payload.stream.unwrap_or(false) {
             // Streaming chat path — reqwest + reqwest_streams for SSE chunking.
@@ -134,10 +149,8 @@ impl Provider for OpenAIProvider {
                     response.json_array_stream::<ChatCompletionChunk>(stream_buffer_size_bytes());
                 Ok(ChatCompletionResponse::Stream(stream))
             } else {
-                warn!(
-                    "OpenAI API request error: {}",
-                    response.text().await.unwrap()
-                );
+                // Upstream bodies may echo customer inputs or provider credentials.
+                warn!(status = status.as_u16(), "OpenAI-compatible upstream refused request");
                 Err(StatusCode::from_u16(status.as_u16())
                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
             }
@@ -159,10 +172,7 @@ impl Provider for OpenAIProvider {
                 })?;
                 Ok(ChatCompletionResponse::NonStream(chat))
             } else {
-                warn!(
-                    "OpenAI API request error: {}",
-                    String::from_utf8_lossy(&reply.body)
-                );
+                warn!(status, "OpenAI-compatible upstream refused request");
                 Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
             }
         }
@@ -188,10 +198,7 @@ impl Provider for OpenAIProvider {
                 StatusCode::INTERNAL_SERVER_ERROR
             })
         } else {
-            crate::log_stderr!(
-                "OpenAI API request error: {}",
-                String::from_utf8_lossy(&reply.body)
-            );
+            warn!(status, "OpenAI-compatible upstream refused request");
             Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
     }
@@ -216,10 +223,7 @@ impl Provider for OpenAIProvider {
                 StatusCode::INTERNAL_SERVER_ERROR
             })
         } else {
-            crate::log_stderr!(
-                "OpenAI API request error: {}",
-                String::from_utf8_lossy(&reply.body)
-            );
+            warn!(status, "OpenAI-compatible upstream refused request");
             Err(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
     }
@@ -262,6 +266,80 @@ mod reasoning_effort_precedence_tests {
             reasoning: None,
             reasoning_effort: None,
         }
+    }
+
+    #[test]
+    fn compatible_token_limit_is_bounded_and_explicit() {
+        assert_eq!(chat_token_limits(Some(64), Some(128), None), Ok((Some(64), None)));
+        assert_eq!(
+            chat_token_limits(Some(64), Some(128), Some("max_tokens")),
+            Ok((None, Some(64)))
+        );
+        assert_eq!(chat_token_limits(Some(0), Some(128), Some("max_tokens")), Ok((None, Some(128))));
+        assert_eq!(chat_token_limits(None, Some(0), Some("max_tokens")), Ok((None, None)));
+        assert_eq!(chat_token_limits(Some(64), None, Some("typo")), Err(()));
+    }
+
+    #[test]
+    fn xinference_wire_limit_keeps_openai_default_and_is_exactly_one_field() {
+        let mut req = base_request();
+        req.max_completion_tokens = Some(64);
+        req.max_tokens = Some(128);
+        let default = serde_json::to_value(OpenAIChatCompletionRequest::from(req.clone())).unwrap();
+        assert_eq!(default["max_completion_tokens"], 64);
+        assert!(!default.as_object().unwrap().contains_key("max_tokens"));
+        let compatible = serde_json::to_value(
+            OpenAIChatCompletionRequest::for_provider(req, Some("max_tokens")).unwrap(),
+        ).unwrap();
+        assert_eq!(compatible["max_tokens"], 64);
+        assert!(!compatible.as_object().unwrap().contains_key("max_completion_tokens"));
+    }
+
+    // This fixture is a private loopback server with a synthetic reply, never an inference
+    // provider or a live account. Run in the complete gateway build.
+    #[tokio::test]
+    async fn xinference_compatible_origin_receives_exact_limit_and_reports_usage() {
+        use std::collections::HashMap;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{method, path}};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id":"synthetic", "model":"local-model", "choices":[{
+                    "index":0,"message":{"role":"assistant","content":"yes"},"finish_reason":"stop"
+                }], "usage":{"prompt_tokens":7,"completion_tokens":1,"total_tokens":8}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let provider = OpenAIProvider::new(&ProviderConfig {
+            key: "local-fixture".into(), r#type: ProviderType::OpenAI,
+            api_key: "synthetic-fixture-only".into(),
+            params: HashMap::from([
+                ("base_url".into(), format!("{}/v1", server.uri())),
+                ("chat_token_limit_field".into(), "max_tokens".into())
+            ]),
+        });
+        let model = ModelConfig {
+            key: "local-model".into(), r#type: "local-model".into(),
+            provider: "local-fixture".into(), params: HashMap::new(),
+        };
+        let mut req = base_request();
+        req.model = "local-model".into();
+        req.max_completion_tokens = Some(16);
+        match provider.chat_completions(req, &model).await.unwrap() {
+            ChatCompletionResponse::NonStream(reply) => {
+                assert_eq!(reply.usage.total_tokens, 8);
+                assert_eq!(reply.usage.completion_tokens, 1);
+            }
+            _ => panic!("unexpected streaming reply"),
+        }
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(body["model"], "local-model");
+        assert_eq!(body["max_tokens"], 16);
+        assert!(!body.as_object().unwrap().contains_key("max_completion_tokens"));
     }
 
     #[test]
