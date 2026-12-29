@@ -1,0 +1,7 @@
+{
+  "name": "selfhost-webfold-gateway",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-28",
+  "workers_dev": false,
+  "vars": { "HUB_PROXY_MODE": "disabled", "HUB_ORIGIN": "https://gateway.example.invalid" }
+}

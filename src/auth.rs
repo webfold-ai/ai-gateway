@@ -166,6 +166,16 @@ fn api_key_master(server_secret: &[u8]) -> [u8; 32] {
     hmac_sha256(&sha256(server_secret), b"auth/api-key")
 }
 
+/// Compute the digest for the *existing runtime* key derivation. AppState passes
+/// derive_hmac_key(seed) to resolve; do not change that historical derivation.
+pub fn runtime_key_digest(seed: &str, raw_key: &str) -> Option<String> {
+    if seed.is_empty() || raw_key.len() < 32 || raw_key.len() > 1024
+        || !raw_key.bytes().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+    Some(hex_lower(&hmac_sha256(&api_key_master(&derive_hmac_key(seed)), raw_key.as_bytes())))
+}
+
 /// In-memory API key table, indexed by the lowercase hex digest. Lookup is O(1) and a
 /// simple linear scan would be O(n) — for the auth path that matters, this is a hot
 /// loop. Built once at startup from the `api_keys` config array; rotation requires a
@@ -181,6 +191,11 @@ impl ApiKeyTable {
     /// SHA-256'd once here so the per-request path uses the same 32-byte HMAC key every
     /// time without re-hashing the env var.
     pub fn from_config(entries: &[ApiKeyEntry], server_secret_hex: &str) -> Self {
+        // No configured secret means no table-backed authentication. The independent
+        // platform token mode (if provisioned) is unaffected.
+        if server_secret_hex.is_empty() {
+            return Self::default();
+        }
         // Server secret: hex decode the env-var input, then SHA-256 to a 32-byte HMAC key.
         // We re-hash to ensure the resulting key is always exactly 32 bytes regardless of
         // what the operator pasted, and to keep the HMAC key itself out of any trace
@@ -317,6 +332,25 @@ pub(crate) mod tests {
         let master = api_key_master(server_secret);
         let tag = hex_lower(&hmac_sha256(&master, raw_key.as_bytes()));
         (raw_key, tag)
+    }
+
+    #[test]
+    fn configured_digest_uses_the_real_app_state_derived_seed() {
+        let seed = "synthetic-seed-only";
+        let key = "synthetic-key-012345678901234567890123456789";
+        let entry = ApiKeyEntry {
+            tenant_id: "tenant-a".into(),
+            key_digest_hex: runtime_key_digest(seed, key).unwrap(),
+            allowed_models: Some(vec!["local-model".into()]),
+        };
+        let table = ApiKeyTable::from_config(&[entry.clone()], seed);
+        let matched = table.resolve(key, &derive_hmac_key(seed)).unwrap();
+        assert_eq!(matched.tenant_id, "tenant-a");
+        assert_eq!(matched.allowed_models, entry.allowed_models);
+        assert!(table.resolve(key, &derive_hmac_key("wrong")).is_none());
+        assert!(ApiKeyTable::from_config(&[entry], "").is_empty());
+        assert!(runtime_key_digest("", key).is_none());
+        assert!(runtime_key_digest(seed, "short").is_none());
     }
 
     #[test]

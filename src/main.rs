@@ -148,6 +148,20 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", hub_lib::version::banner());
         return Ok(());
     }
+    // Operator-only local derivation. Key bytes come from stdin, never argv/logs;
+    // the existing API_KEY_SERVER_SECRET environment supplies the seed.
+    if std::env::args().nth(1).as_deref() == Some("key-digest") {
+        use std::io::Read;
+        let seed = std::env::var("API_KEY_SERVER_SECRET")
+            .map_err(|_| anyhow::anyhow!("API_KEY_SERVER_SECRET is required"))?;
+        let mut input = String::new();
+        std::io::stdin().take(1026).read_to_string(&mut input)?;
+        let raw_key = input.strip_suffix('\n').unwrap_or(&input);
+        let digest = hub_lib::auth::runtime_key_digest(&seed, raw_key)
+            .ok_or_else(|| anyhow::anyhow!("invalid operator key or seed"))?;
+        println!("{digest}");
+        return Ok(());
+    }
     let log_level = std::env::var("RUST_LOG")
         .ok()
         .and_then(|level| level.parse::<Level>().ok())

@@ -1,0 +1,19 @@
+services:
+  hub:
+    image: "${HUB_IMAGE:?set a verified immutable hub image}"
+    environment:
+      HUB_MODE: yaml
+      HUB_BIND_HOST: 0.0.0.0
+      PORT: "3000"
+      CONFIG_FILE_PATH: /run/hub/config.yaml
+      API_KEY_SERVER_SECRET: "${API_KEY_SERVER_SECRET:?set an operator secret}"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./config.yaml:/run/hub/config.yaml:ro
+      - ./state:/var/lib/hub
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
