@@ -1,0 +1,118 @@
+# The managed-agent local lane: one gateway that serves a managed agent's
+# inference and its tool dispatch from a LOCAL engine, meters every call into a
+# durable receipt, and holds the Telos policy gate over both.
+#
+# This is the config the managed-agent acceptance needs and that neither existing
+# config in this repo carries:
+#
+#   config/item194-4bit-moe-gateway.yaml   the local engine as a provider, with
+#                                          NO tenant, NO ceiling and NO meter.
+#   deploy/langwatch-386/aigw/config.yaml  the tenant + ceiling + meter, with the
+#                                          upstream as a placeholder.
+#
+# The lane here is the two halves together:
+#
+#   * inference  -> the local engine (webtrainer's served path,
+#                  serving/peregrine/src/serve/server.rs: GET /health,
+#                  GET /v1/models, POST /v1/completions, POST /v1/chat/completions,
+#                  SSE streaming). No new provider type: `type: openai` plus a
+#                  `base_url` is the whole local story (docs/ITEM-194-4BIT-MOE-SERVING.md §7).
+#   * executor   -> the federated MCP catalog the gateway serves itself:
+#                  GET /api/v1/tools and POST /api/v1/tools/call
+#                  (src/pipelines/tools/routes.rs:156-157). The servers list is empty
+#                  here on purpose: the tool server is the executor's own MCP face
+#                  (Cubicle's `atspi-mcp`: atspi-kbm-mcp / cua-adapter / atspi-ego-lite),
+#                  and naming a command this repository cannot run would be a fiction.
+#                  The routes exist and are tenant-gated either way.
+#   * meter      -> the spend-ledger plugin: the per-tenant (and per-lane) ceiling
+#                  before the upstream call, the rated usage event as the record, and
+#                  GET /api/v1/spend as the fold (docs/USAGE-METER.md).
+#   * policy     -> the telos-gate plugin: the Cedar + GoRules ZEN gate over every
+#                  route in the pipeline (src/pipelines/telos_gate.rs). This is the
+#                  seam the Telos lane owns; the contract is in
+#                  docs/MANAGED-AGENT-SEAM.md §4.
+#
+# No credential value is in this file: every secret and every deployment-specific
+# value is a dollar-brace placeholder the gateway substitutes at load time
+# (src/config/lib.rs::substitute_env_vars - a missing name is a startup error, never
+# an empty value).
+#
+# The lane costs nothing to run: the price below is 0 because a local engine has no
+# per-token charge to price. `cost_cents_per_1k_tokens` is operator-configured and no
+# pricing table is invented here (docs/USAGE-METER.md); for the local engine the honest
+# number is 0.
+
+general:
+  trace_content_enabled: false
+
+providers:
+  # The local engine. `type: openai` + `base_url` is the whole local story - the
+  # gateway learns nothing about MoE, quantisation or tiers (the engine's business).
+  - key: local-engine
+    type: openai
+    api_key: ${LOCAL_ENGINE_API_KEY}
+    base_url: ${LOCAL_ENGINE_BASE_URL}
+
+models:
+  # The id the local engine advertises on its own GET /v1/models. `key` and `type`
+  # MUST be the same string: the router matches the request's `model` against the
+  # entry's `type` (src/pipelines/pipeline.rs:542), while GET /api/v1/models lists the
+  # entry's `key` (src/ai_models/registry.rs:89-95). Set them apart and the model
+  # list advertises a name the router refuses (docs/runtime-seam.md, gotcha 1).
+  - key: ${LOCAL_MODEL_ID}
+    type: ${LOCAL_MODEL_ID}
+    provider: local-engine
+
+pipelines:
+  - name: managed-agent
+    type: chat
+    plugins:
+      # The routing: one model, the local one.
+      - model-router:
+          models:
+            - ${LOCAL_MODEL_ID}
+
+      # The executor side: the federated MCP catalog. Empty until the executor's MCP
+      # face is named; the routes are mounted either way.
+      # Example of a real entry (Cubicle's MCP faces):
+      #   servers:
+      #     - name: atspi-kbm
+      #       command: ["/usr/local/bin/atspi-kbm-mcp"]
+      - tool-federation:
+          servers: []
+
+      # The Telos policy gate over every route of this pipeline (the model call AND
+      # the tool call it triggers). `margin_repo_root` is omitted on purpose: the
+      # bundled permit-by-default rulesets are used, and margin's own money domain
+      # is the deployment's choice. `max_cost_usd_per_request` is a real, operator-set
+      # ceiling - the gateway does not compute a per-token cost yet, so this must be
+      # configured, never guessed.
+      - telos-gate:
+          purpose: ai-gateway.managed_agent
+          max_cost_usd_per_request: ${AIGW_MAX_COST_USD_PER_REQUEST}
+          tenant_id: ${AIGW_TENANT_ID}
+
+      # The meter: the ceiling before the upstream call, one rated usage event per
+      # request, the fold at GET /api/v1/spend, the estimates at
+      # GET /api/v1/spend/estimates. The price is 0 because the local engine is not
+      # rented; `limit_cents` is still a real ceiling (0 would be fail-closed).
+      - spend-ledger:
+          limit_cents: ${AIGW_SPEND_LIMIT_CENTS}
+          tenant_limits:
+            ${AIGW_TENANT_ID}: ${AIGW_TENANT_SPEND_LIMIT_CENTS}
+          cost_cents_per_1k_tokens: 0
+          currency: USD
+          window_seconds: 0
+
+# The key table holds only HMAC digests (API_KEY_SERVER_SECRET is the HMAC key): a
+# raw key is resolved to its tenant out of band and only the digest is written.
+#
+# `allowed_models` records the intent - this key drives the local model and nothing
+# else. IT IS NOT ENFORCED YET: no handler reads `Credential.allowed_models`
+# (src/auth.rs carries it, nothing consults it - docs/MANAGED-AGENT-SEAM.md §5, gap 1).
+# It is on the record so the intent is visible, not so it looks enforced.
+api_keys:
+  - tenant_id: ${AIGW_TENANT_ID}
+    key_digest_hex: ${AIGW_KEY_DIGEST_HEX}
+    allowed_models:
+      - ${LOCAL_MODEL_ID}
