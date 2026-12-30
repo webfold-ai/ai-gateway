@@ -42,11 +42,13 @@ a name the local model policy already lists so writing this script is allowed"*
 the provider's `base_url` decides where the call actually goes, so the same label
 routes to the local engine at zero charge and to a rented provider at its price.
 
-The other labels the policy allows, for the record: `minimax/MiniMax-M4`,
-`zai/glm-5.4`, `zai/glm-5.3`, `zai/glm-5.3-flash`,
+The other labels the policy allows, for the record (not exhaustive — the policy
+file is the authority): `minimax/MiniMax-M4`, `zai/glm-5.4`, `zai/glm-5.3`,
+`zai/glm-5.3-flash`, `opencode-go/subq-savant-1.5`,
 `openrouter/qwen/qwen4-35b-a3b`, `openrouter/subquadratic/subq-savant-1.5`,
 `openrouter/mistralai/mistral-5-flash`, `openrouter/mistralai/mistral-5-nano`,
-`openrouter/deepseek/deepseek-v4.1-flash-1214`.
+`openrouter/deepseek/deepseek-v4.1-flash-1214`. The policy's absolute bans are
+`kimi`, `kimi-coding` and `moonshotai` — no file can lift them.
 
 ### 2.2 The runner API
 
